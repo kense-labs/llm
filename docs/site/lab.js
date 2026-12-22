@@ -309,7 +309,11 @@ const math_lab = (() => {
   async function start() {
     try {
       model.checkpoint = decode("k-checkpoint");
-      model.run = make_engine(await WebAssembly.compile(decode("k-wasm")));
+      const program = await WebAssembly.compile(decode("k-wasm"));
+      // WebKit can resolve compilation between ResizeObserver deliveries.
+      // Grow the initially empty exercise panel before the next layout pass.
+      await new Promise(requestAnimationFrame);
+      model.run = make_engine(program);
       refresh("reset");
       root.dataset.ready = "true";
     } catch (error) {

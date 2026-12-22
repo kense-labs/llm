@@ -380,11 +380,16 @@
   }
   // Share one frame update for document scrolls, leaving the code pane independent.
   let scheduled = false;
+  let measure_code = false;
   function schedule_page_update() {
     if (scheduled) return;
     scheduled = true;
     requestAnimationFrame(() => {
       scheduled = false;
+      if (measure_code) {
+        measure_code = false;
+        position_lens(false);
+      }
       sync_back_to_top();
       sync_reader();
     });
@@ -392,8 +397,11 @@
   window.addEventListener("scroll", schedule_page_update, { passive: true });
   window.addEventListener("resize", schedule_page_update);
   window.addEventListener("pageshow", schedule_page_update);
-  new ResizeObserver(sync_back_to_top).observe(document.body);
-  const observer = new ResizeObserver(() => position_lens(false));
+  const observer = new ResizeObserver(entries => {
+    if (entries.some(entry => entry.target !== document.body)) measure_code = true;
+    schedule_page_update();
+  });
+  observer.observe(document.body);
   observer.observe(viewport);
   observer.observe($("#code-pre"));
   reduced_motion.addEventListener("change", () => position_lens(false));
