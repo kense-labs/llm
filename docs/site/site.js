@@ -292,11 +292,29 @@
     position_lens(false);
   };
 
+  const back_to_top = $("#k-btt-fab");
+  const progress_ring = $(".k-btt-ring-fill", back_to_top);
+  function sync_back_to_top() {
+    const y = Math.max(0, window.scrollY);
+    const distance = Math.max(1, root.scrollHeight - window.innerHeight);
+    const visible = y > 320;
+    if (visible !== back_to_top.classList.contains("is-visible")) {
+      if (!visible && document.activeElement === back_to_top) $(".brand").focus({ preventScroll: true });
+      back_to_top.classList.toggle("is-visible", visible);
+      back_to_top.setAttribute("aria-hidden", String(!visible));
+      back_to_top.tabIndex = visible ? 0 : -1;
+    }
+    progress_ring.style.strokeDashoffset = (100 * (1 - Math.min(1, y / distance))).toFixed(2);
+  }
+  back_to_top.onclick = () => {
+    if (location.hash) history.replaceState(history.state, "", "#top");
+    $(".brand").focus({ preventScroll: true });
+    window.scrollTo({ top: 0, behavior: reduced_motion.matches ? "instant" : "smooth" });
+  };
+
   // K's reading line is at 34% of the visible area. On narrow screens the
   // sticky code panel occupies the top of that area, above the narrative.
-  let scheduled = false;
   function sync_reader() {
-    scheduled = false;
     const region = reader.getBoundingClientRect();
     if (region.top >= innerHeight || region.bottom <= 0) return;
     const offset = mobile.matches ? parseFloat(getComputedStyle(stage).top) + stage.offsetHeight + 8 : 0;
@@ -316,10 +334,21 @@
     }
     if (index !== active) activate(index, null, "scroll");
   }
-  window.addEventListener("scroll", () => {
-    if (!scheduled) requestAnimationFrame(sync_reader);
+  // Share one frame update for document scrolls, leaving the code pane independent.
+  let scheduled = false;
+  function schedule_page_update() {
+    if (scheduled) return;
     scheduled = true;
-  }, { passive: true });
+    requestAnimationFrame(() => {
+      scheduled = false;
+      sync_back_to_top();
+      sync_reader();
+    });
+  }
+  window.addEventListener("scroll", schedule_page_update, { passive: true });
+  window.addEventListener("resize", schedule_page_update);
+  window.addEventListener("pageshow", schedule_page_update);
+  new ResizeObserver(sync_back_to_top).observe(document.body);
   const observer = new ResizeObserver(() => position_lens(false));
   observer.observe(viewport);
   observer.observe($("#code-pre"));
@@ -327,6 +356,7 @@
   activate(0, null, "initial");
   if (location.hash) follow_hash();
   else sync_reader();
+  sync_back_to_top();
 
   // Search only the bundled chapter notes and source. This also works from file:.
   const dialog = $("#search");
