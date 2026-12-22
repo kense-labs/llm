@@ -44,10 +44,13 @@ jobs:
           k version
           k format --check .
           k check main.k
+          k check lab.k
           k claims main.k
+          k claims lab.k
           k test -v
           mkdir -p build
           k build -O3 -o build/llmk main.k
+          k build -O3 -o build/lab-native lab.k
           ./build/llmk demo-digits --steps 2 --batch 2 --log-every 0
           ./build/llmk train --steps 2 --batch 1 --seq 8 --tokens 0 --save build/test.bin
           ./build/llmk sample --ckpt build/test.bin --tokens 2 --temp 0
@@ -55,10 +58,10 @@ jobs:
       - name: Verify source, links and the offline copy
         id: site
         run: |
-          node --check docs/site/scrollycoding.js
-          node --check docs/site/site.js
+          for file in docs/site/*.js; do node --check "$file"; done
           python3 docs/build_site.py --out build/site/index.html --check
           cmp docs/index.html build/site/index.html
+          node docs/test_lab.cjs build/lab-native
           echo "digest=$(sha256sum build/site/index.html | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0

@@ -14,6 +14,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from guide import CHAPTERS, Chapter
+from lessons import Lesson, load_lessons, render_lab, render_notes
 
 DOCS = Path(__file__).resolve().parent
 SITE = DOCS / "site"
@@ -124,7 +125,7 @@ def build_steps(lines: list[str]) -> list[Step]:
     return steps
 
 
-def render_card(number: int, step: Step) -> str:
+def render_card(number: int, step: Step, lesson: Lesson) -> str:
     chapter = step.chapter
     buttons = "".join(
         f'<button class="focus-chip" data-start="{first}" data-end="{last}" aria-pressed="false">'
@@ -143,6 +144,7 @@ def render_card(number: int, step: Step) -> str:
         <p>{chapter.body}</p>
         <div class="formula"><code>{html.escape(chapter.formula)}</code><small>{html.escape(chapter.shape)}</small></div>
         <div class="focus-strip">{buttons}</div>
+{render_notes(lesson, chapter.slug)}
       </article>"""
 
 
@@ -209,6 +211,7 @@ def render_charts() -> str:
 
 
 def render_html(lines: list[str], steps: list[Step]) -> str:
+    lessons = load_lessons(steps, lines)
     mark = (SITE / "mark.svg").read_text(encoding="utf-8").strip()
     favicon = mark.replace("<defs>", "<style>svg{color:#111}@media(prefers-color-scheme:dark){svg{color:white}}</style><defs>")
     tabs = "".join(
@@ -231,10 +234,12 @@ def render_html(lines: list[str], steps: list[Step]) -> str:
         "MARK": mark, "FAVICON": quote(favicon, safe=""), "LINES": len(lines), "COUNT": len(steps),
         "TABS": tabs, "COMMAND": html.escape(INSTALL), "RUN": html.escape(run),
         "OPTIONS": options, "PIPELINE": pipeline, "CODE": render_code(lines),
-        "CARDS": "".join(render_card(i, step) for i, step in enumerate(steps, 1)),
+        "CARDS": "".join(render_card(i+1, step, lessons[i]) for i, step in enumerate(steps)),
+        "LAB": render_lab(steps, lessons, lines),
         "CHARTS": render_charts(),
-        "CSS": (SITE / "style.css").read_text(encoding="utf-8"),
-        "JS": "\n".join((SITE / name).read_text(encoding="utf-8") for name in ("scrollycoding.js", "site.js")),
+        "CSS": "\n".join((SITE / name).read_text(encoding="utf-8") for name in ("style.css", "lab.css")),
+        "JS": "\n".join((SITE / name).read_text(encoding="utf-8")
+                         for name in ("scrollycoding.js", "engine.js", "experiments.js", "lab.js", "site.js")),
     }
     template = (SITE / "template.html").read_text(encoding="utf-8")
     return re.sub(r"{{([A-Z]+)}}", lambda m: str(replacements[m[1]]), template)
@@ -292,7 +297,12 @@ def main() -> None:
         audit.close()
         if audit.lines != lines:
             raise ValueError("Rendered code differs from llm.k")
-        missing = audit.targets - audit.ids
+        # Source fragments are handled by jump_to_line in the sticky reader.
+        missing = set()
+        for target in audit.targets - audit.ids:
+            span = re.fullmatch(r"L(\d+)(?:-L(\d+))?", target)
+            if not span or not 1 <= int(span[1]) <= int(span[2] or span[1]) <= len(lines):
+                missing.add(target)
         if missing:
             raise ValueError(f"Broken internal targets: {sorted(missing)}")
     args.out.parent.mkdir(parents=True, exist_ok=True)

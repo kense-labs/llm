@@ -1,0 +1,312 @@
+/* Source annotations live inside the K reading cards. */
+.card-resources { margin-top: .9rem; border-top: 1px solid var(--border); padding-top: .68rem; font-size: .83rem }
+.to-exercise { float: right; position: relative; z-index: 1; color: var(--focus); font-weight: 540; line-height: 1.8 }
+.source-notes { cursor: auto; scroll-margin-top: max(12px, var(--reading-top) - var(--bar) + .6rem) }
+.source-notes summary { width: fit-content; color: var(--secondary); line-height: 1.8 }
+.source-notes summary span { margin-left: 3px; font: .76rem var(--mono) }
+.source-notes summary::before, .lab-reading summary::after {
+  content: ""; display: inline-block; width: .4rem; height: .4rem; border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); vertical-align: 2px; margin-right: .5rem;
+}
+.source-notes[open] summary::before, .lab-reading[open] summary::after { transform: translateY(-2px) rotate(45deg) }
+.note-nav, .lab-toolbar, .lab-actions, .lab-navigation, .lab-footer, .lab-quick, .lab-segment,
+.plot-title, .plot-axis, .lab-reading summary, .papers, .lab-digits, .heat-legend {
+  display: flex; align-items: center; gap: .45rem; min-width: 0;
+}
+.note-nav { padding-block: .72rem .55rem; gap: .35rem }
+.note-nav button, .note-nav select, .lab-shell select, .lab-light, .lab-icon, .lab-primary, .lab-digits {
+  background-color: var(--bg); border: 1px solid var(--border); border-radius: 7px; font-size: .82rem;
+  padding: .4rem .65rem; min-height: 35px; min-width: 0; max-width: 100%;
+}
+.note-nav select, .lab-shell select { text-overflow: ellipsis; padding-right: .24rem }
+.note-nav select { flex: 1; height: 35px }
+.note-link { font-size: .88rem; font-weight: 570 }
+.note-link span { display: inline-block; color: var(--secondary); font: .72rem var(--mono) }
+.k-step-card .line-note p { margin-top: .3rem; font-size: .87rem; line-height: 1.76; overflow-wrap: anywhere }
+.to-exercise:hover, .note-link:hover, .reference:hover, .papers a:hover, .lab-footer a:hover { text-decoration: underline; text-underline-offset: 3px }
+
+/* K-style shared workspace. The paper, labels and charts use the same theme. */
+#math { position: relative; container: math / inline-size }
+.lab-anchor { position: absolute; top: 0; left: 0; width: 1px; height: 1px; pointer-events: none }
+.lab-context { display: none }
+.lab-shell { border-radius: 13px; border: 1px solid var(--border); background: var(--bg); box-shadow: var(--shadow); overflow: clip }
+.lab-navigation, .lab-toolbar { justify-content: space-between; flex-wrap: wrap; gap: .65rem; padding: .9rem 1.3rem }
+.lab-icon, .lab-light, .lab-primary { display: inline-flex; justify-content: center; align-items: center; gap: .45rem; font-weight: 500; line-height: 1.35 }
+.lab-icon { width: 35px; height: 35px; padding: 0; flex: none; font-family: var(--mono) }
+.lab-icon svg { width: 17px; height: 17px }
+.lab-primary { color: var(--on-accent); background: var(--accent); border-color: var(--accent); padding-inline: .95rem }
+.lab-segment { padding: 3px; background: var(--soft); border: 1px solid var(--line); border-radius: var(--radius); gap: 1px }
+.lab-segment button, .lab-quick button { font-size: .8rem; color: var(--secondary); line-height: 1.4; padding: .32rem .68rem; border-radius: 5px }
+.lab-segment button[aria-pressed="true"] { background: var(--bg); color: var(--ink); box-shadow: var(--shadow); font-weight: 550 }
+.lab-digits { gap: .25rem; font: 550 1rem var(--mono); cursor: text; padding: 0 .65rem; height: 36px }
+.lab-digits span { color: var(--secondary) }
+.lab-digits input { font: inherit; letter-spacing: .12em; width: 5ch; cursor: text; text-align: center; outline: none; color: var(--ink) }
+.lab-digits:focus-within { outline: 2px solid var(--focus); outline-offset: 1px }
+.lab-hint { padding: 0 1.3rem .8rem; color: var(--amber); font-size: .82rem }
+.lab-metrics {
+  display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); background: var(--panel); border-block: 1px solid var(--line);
+  padding-block: .85rem; text-align: center;
+}
+.lab-metrics > div + div { border-left: 1px solid var(--border) }
+.lab-metrics span, .lab-numbers dt, .plot-title span, .plot-axis, .lab-route small, .stride-map span, .tensor-map small {
+  color: var(--secondary); font-size: .76rem; font-weight: 430;
+}
+.lab-metrics strong { display: block; margin-top: .12rem; font: 540 clamp(.94rem, 1.8cqw, 1.25rem)/1.35 var(--mono); letter-spacing: -.035em }
+#lab-greedy, .lab-shell .teal, .lab-numbers dd.teal { color: var(--teal) }
+#lab-greedy.mismatch, .lab-shell .rose { color: var(--rose) }
+.lab-shell .blue { color: var(--blue) }
+.lab-navigation { border-bottom: 1px solid var(--line) }
+.lab-navigation .lab-actions { flex: 1 1 18rem; max-width: 26rem }
+#lab-topics { flex: 1; width: 0; font-size: .87rem; font-weight: 520; height: 35px }
+.lab-quick { gap: .15rem; flex-wrap: wrap }
+.lab-quick button[aria-pressed="true"], .lab-quick button:hover { background: var(--soft); color: var(--focus); font-weight: 550 }
+.lab-light:hover, .lab-shell select:hover, .note-nav button:hover, .lab-icon:hover { border-color: var(--secondary); color: var(--focus) }
+.lab-workspace { display: grid; grid-template-columns: minmax(0, 40%) minmax(0, 60%); min-height: 23rem }
+.lab-side { border-right: 1px solid var(--line); padding: clamp(1rem, 2.35cqw, 1.85rem); min-width: 0 }
+.lab-intro h3 { font-size: clamp(1.1rem, 1.82cqw, 1.28rem); line-height: 1.48; text-wrap: pretty }
+.lab-intro p, .fact p, .lab-caption { color: var(--secondary); font-size: .88rem; line-height: 1.8; overflow-wrap: anywhere }
+.lab-intro p { margin-top: .5rem }
+.equation {
+  font: 480 1.08rem/1.75 "Cambria Math", "STIX Two Math", "Times New Roman", var(--font);
+  letter-spacing: .005em; color: var(--ink); overflow-wrap: anywhere; text-wrap: pretty;
+}
+.equation sub, .equation sup { font-size: .73em; line-height: 0 }
+.lab-intro .equation { margin: .8rem 0 .25rem; font-size: 1.16rem }
+.reference { color: var(--blue); font-size: .8rem; white-space: nowrap }
+#lab-controls { display: grid; grid-template-columns: 1fr 1fr; gap: .78rem 1rem; margin-top: 1.15rem }
+#lab-controls > * { min-width: 0 }
+.lab-select, .lab-slider { font-size: .8rem; color: var(--secondary) }
+.lab-select { display: grid; gap: .3rem }
+.lab-select select { width: 100%; height: 35px; color: var(--ink) }
+.lab-select:only-child, #lab-controls > :last-child:nth-child(odd), .lab-select:has(#lab-tensor), .lab-select:has(#lab-param) { grid-column: 1/-1 }
+.lab-slider { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: .22rem }
+.lab-slider output { font: 540 .82rem var(--mono); color: var(--ink); text-align: right; overflow-wrap: anywhere }
+.lab-slider input[type=range] { grid-column: 1/-1; width: 100%; min-width: 0; margin: 0; height: 24px; accent-color: var(--accent) }
+.lab-slider label { cursor: pointer }
+#lab-precise { min-width: 0; width: min(100%,5.8rem); justify-self: end; padding: .22rem; border: 1px solid var(--border); border-radius: 5px; font: .8rem var(--mono); text-align: right; color: var(--ink); cursor: text }
+.lab-output { padding: clamp(1rem, 2.35cqw, 1.85rem); align-self: center; min-width: 0 }
+.lab-footer { border-top: 1px solid var(--line); justify-content: space-between; padding: .85rem 1.3rem; font-size: .755rem; color: var(--secondary); gap: .45rem 1.1rem; flex-wrap: wrap }
+.lab-footer span { flex: 1 1 22rem }
+.lab-footer a { color: var(--focus); font-weight: 500; white-space: nowrap }
+.lab-reading { border-bottom: 1px solid var(--border); scroll-margin-top: 12px }
+.lab-reading summary { gap: .55rem; padding: 1.3rem 0 }
+.lab-reading summary > span:first-child { color: var(--ink); font-weight: 560; font-size: 1.04rem }
+.lab-reading summary > span + span { color: var(--secondary); font-size: .82rem; min-width: 0; text-overflow: ellipsis; overflow: hidden; white-space: nowrap }
+.lab-reading summary::after { margin-left: auto; flex: none }
+.facts { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); column-gap: clamp(1rem, 4cqw, 3.5rem); padding-bottom: .7rem }
+.fact { padding: 1.2rem 0; border-top: 1px solid var(--line); min-width: 0; break-inside: avoid; scroll-margin-top: 1rem }
+.fact h4 { font-size: .965rem; font-weight: 560; margin: 0 0 .45rem }
+.fact .equation { margin-block: .55rem .65rem; color: var(--focus); font-size: 1.125rem }
+.fact .reference { display: inline-block; margin-top: .55rem; font: .74rem var(--mono) }
+.papers { flex-wrap: wrap; gap: .5rem 1rem; padding-bottom: 1.1rem; font-size: .83rem; color: var(--secondary) }
+.papers a { color: var(--blue) }
+
+/* Shared numeric views and inline plots. */
+.plot-title, .plot-axis { justify-content: space-between; flex-wrap: wrap; gap: .2rem .5rem; line-height: 1.45 }
+.plot-title:not(:first-child) { margin-top: .95rem }
+.plot-title strong { font-size: .87rem; font-weight: 550 }
+.plot-title span, .plot-axis { font: .735rem/1.6 var(--mono); color: var(--secondary) }
+.lab-numbers { display: grid; grid-template-columns: repeat(auto-fit,minmax(6.9rem,1fr)); gap: .95rem .5rem; margin-top: 1.15rem }
+.lab-numbers > div { min-width: 0 }
+.lab-numbers dt { overflow-wrap: anywhere }
+.lab-numbers dd { font: 550 .92rem/1.5 var(--mono); margin-top: .15rem; overflow-wrap: anywhere; letter-spacing: -.035em }
+.lab-caption { margin-top: .85rem; font-size: .815rem; line-height: 1.7 }
+.lab-caption b { font-weight: 550 }
+.calculation {
+  margin-top: .9rem; padding: .65rem .8rem; border-radius: 7px; background: var(--panel); color: var(--ink);
+  font: 500 .86rem/1.7 var(--mono); letter-spacing: -.012em; overflow-wrap: anywhere;
+}
+.lab-output .lab-light { margin-top: 1rem }
+#lab-checked { display: inline-block; margin-left: .75rem; font-size: .83rem; font-weight: 520 }
+.lab-tokens, .stride-map, .tensor-map, .network-path, .lab-route, .header-map { display: grid; gap: .4rem; margin-top: .6rem }
+.lab-tokens { grid-template-columns: repeat(10,minmax(0,1fr)); gap: clamp(2px,.4cqw,6px) }
+.lab-tokens button, .lab-tokens > span, .tensor-map button, .network-path button, .stride-map > div, .lab-route div, .header-map button {
+  min-width: 0; padding: .45rem .1rem; border-radius: 6px; border: 1px solid var(--border); background: var(--bg);
+  line-height: 1.4; text-align: center;
+}
+.lab-tokens small, .lab-tokens b, .stride-map code, .stride-map b, .tensor-map code, .tensor-map small, .lab-route code { display: block }
+.lab-tokens small, .lab-tokens > span { color: var(--secondary); font: .7rem/1.45 var(--mono) }
+.lab-tokens b { font: 560 1rem/1.45 var(--mono) }
+.lab-tokens.masks > span { background: var(--panel); border-style: dashed; line-height: 1.35rem }
+.lab-tokens.masks button { font: 530 .94rem/1.35rem var(--mono); text-decoration: line-through; color: var(--secondary) }
+.lab-tokens.masks button[aria-pressed=true] { text-decoration: none; border-color: var(--teal); color: var(--teal); background: color-mix(in srgb,var(--teal) 6%,var(--bg)) }
+.lab-tokens:not(.masks) [aria-pressed=true], .network-path [aria-pressed=true], .header-map [aria-pressed=true], .tensor-map [aria-pressed=true] {
+  background: color-mix(in srgb,var(--accent) 6%,var(--bg)); color: var(--focus); border-color: var(--focus)
+}
+.lab-tokens button:hover, .network-path button:hover, .tensor-map button:hover, .header-map button:hover { border-color: var(--focus) }
+.stride-map { grid-template-columns: repeat(5,minmax(0,1fr)) }
+.stride-map code { margin: .45rem 0; font-size: .81rem }
+.stride-map b { color: var(--teal); font: 550 .9rem var(--mono) }
+.tensor-map { grid-template-columns: repeat(4,minmax(0,1fr)); gap: .33rem }
+.tensor-map button { padding: .25rem .1rem }
+.tensor-map code { font-size: .73rem; overflow-wrap: anywhere }
+.tensor-map small { font-size: .66rem }
+.network-path { grid-template-columns: repeat(auto-fit,minmax(5.9rem,1fr)); gap: .3rem }
+.network-path button { font: .74rem/1.3 var(--mono) }
+.network-path button span { color: var(--secondary); font-size: .66rem; margin-right: .32rem }
+.lab-route { grid-template-columns: 1fr auto 1fr auto 1fr; align-items: center; font-size: .84rem }
+.lab-route div:last-child { color: var(--teal); border-color: color-mix(in srgb,var(--teal) 34%,var(--border)) }
+.lab-route code { margin-top: .2rem; font-size: .8rem; overflow-wrap: anywhere }
+.lab-curve { display: block; width: 100%; max-height: 13.5rem; margin-top: .6rem; overflow: visible }
+.lab-curve .grid { stroke: var(--line) }
+.lab-curve .axis { stroke: var(--border) }
+.lab-curve .guide { stroke: var(--secondary); stroke-dasharray: 4 3 }
+.lab-curve .tangent { stroke: var(--rose); stroke-width: 1.75 }
+.lab-curve text { font: 11px var(--mono); fill: var(--secondary) }
+.lab-curve path { fill: none; stroke: var(--teal); stroke-width: 2.5; stroke-linecap: round }
+.lab-curve circle { fill: var(--ink); stroke: var(--bg); stroke-width: 2 }
+.vector-bars, .histogram { display: flex; width: 100%; gap: 1px; margin-top: .45rem }
+.vector-bars { position: relative; height: clamp(3rem, 6.8cqw, 5.3rem); border-block: 1px dashed var(--line) }
+.vector-bars::before { content: ""; position: absolute; inset: 50% 0 auto; height: 1px; background: var(--border) }
+.vector-bars > * { position: relative; flex: 1; min-width: 0; border-radius: 2px }
+.vector-bars i { position: absolute; top: var(--y); height: var(--height); left: 8%; width: 84%; border-radius: 2px; background: var(--tone); opacity: .62 }
+.vector-bars button:hover, .vector-bars button[aria-pressed=true] { background: var(--soft) }
+.vector-bars button:hover i, .vector-bars button[aria-pressed=true] i { opacity: 1 }
+.vector-bars button[aria-pressed=true]::after { content: ""; position: absolute; bottom: -2px; left: 0; right: 0; height: 2px; background: var(--ink) }
+.histogram { height: clamp(8.5rem,18cqw,12rem); border-bottom: 1px solid var(--border); gap: 3px; background: repeating-linear-gradient(transparent 0 calc(25% - 1px), var(--line) calc(25% - 1px) 25%) }
+.histogram div { flex: 1; min-width: 0; display: flex; align-items: flex-end; gap: 1px }
+.histogram i { flex: 1; display: block; border-radius: 2px 2px 0 0; background: var(--blue); opacity: .68 }
+.histogram i + i { background: var(--teal); opacity: .96 }
+.plot-axis { font-size: .71rem; margin-top: .4rem }
+.prob-plot { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); grid-auto-flow: column; grid-template-rows: repeat(7,1fr); gap: .14rem .95rem; margin-top: .7rem }
+.prob-plot button {
+  display: grid; grid-template-columns: 1rem 1fr 4.4rem; align-items: center; gap: .3rem; font-size: .82rem;
+  padding: .23rem .36rem; border-radius: 6px; border: 1px solid transparent; min-height: 28px;
+}
+.prob-plot button[aria-pressed=true] { border-color: var(--focus) }
+.prob-plot button:hover, .prob-plot .target { background: var(--soft) }
+.prob-plot .target code { color: var(--teal); font-weight: 700 }
+.prob-plot button span { height: 6px; border-radius: 3px; background: var(--line); position: relative }
+.prob-plot button i { display: block; height: 100%; background: var(--blue); border-radius: inherit }
+.prob-plot .target i { background: var(--teal) }
+.prob-plot b { font: .75rem var(--mono); text-align: right; color: var(--secondary) }
+.cdf-track { position: relative; display: flex; margin-top: 1.5rem; height: 1.2rem; background: var(--soft); border-radius: 4px }
+.cdf-track i { background: var(--blue); opacity: .55; box-shadow: inset 1px 0 0 var(--bg) }
+.cdf-track .hit { background: var(--teal); opacity: .95 }
+.cdf-track b { position: absolute; height: calc(100% + .75rem); width: 2px; background: var(--ink); top: -.38rem; box-shadow: 0 0 0 1px var(--bg) }
+.header-map { grid-template-columns: repeat(8,minmax(0,1fr)); gap: 3px }
+.header-map button { font: .78rem var(--mono); padding: .35rem .14rem }
+.heat-layout { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,.86fr); align-items: center; gap: 1.4rem; margin-top: .7rem }
+.heat-grid { display: grid; width: 100%; max-width: 22rem; margin: auto; grid-template-columns: repeat(11,minmax(0,1fr)); gap: 3px; align-items: center }
+.heat-grid span { color: var(--secondary); font: .72rem var(--mono); text-align: center }
+.heat-grid .chosen { color: var(--ink); font-weight: 700 }
+.heat-cell { width: 100%; aspect-ratio: 1; border-radius: 3px; background: color-mix(in srgb, var(--tone) var(--intensity), var(--bg)) }
+.heat-cell.future { background: repeating-linear-gradient(-45deg, var(--panel) 0 4px, var(--border) 4px 5px) }
+.heat-cell:hover { outline: 1px solid var(--secondary); outline-offset: 0 }
+.heat-cell[aria-pressed=true] { outline: 2px solid var(--ink); outline-offset: 0; box-shadow: inset 0 0 0 1px var(--bg) }
+.heat-legend { color: var(--secondary); font-size: .69rem; margin-top: .78rem; justify-content: center }
+.heat-legend i { width: 3.6rem; height: .52rem; border-radius: 2px; background: linear-gradient(90deg, var(--panel),var(--teal)) }
+#math:has(.lab-intro[data-lesson="att-bwd"]:not([hidden])) .heat-legend i { background: linear-gradient(90deg, var(--rose),var(--panel),var(--blue)) }
+.heat-legend span { margin-left: auto }
+.heat-pair { font: 550 1.08rem var(--mono); display: flex; gap: .5rem; align-items: center; flex-wrap: wrap }
+.heat-pair span { font-size: .73rem; color: var(--secondary) }
+.heat-value { font: 530 clamp(1.5rem, 3cqw, 2.4rem)/1.35 var(--mono); margin-top: .4rem; color: var(--teal); letter-spacing: -.05em }
+.heat-readout .lab-numbers { grid-template-columns: repeat(2,minmax(0,1fr)); gap: .65rem .5rem; margin-top: .75rem }
+.heat-readout .lab-numbers dd { font-size: .84rem }
+
+@container math (max-width: 940px) {
+  .lab-side, .lab-output { padding: 1.1rem }
+  .lab-quick button { padding-inline: .45rem }
+  .lab-navigation, .lab-toolbar { padding-inline: 1rem }
+  .heat-layout { gap: .9rem; grid-template-columns: minmax(0,1fr) minmax(0,.8fr) }
+  .lab-numbers dd { font-size: .86rem }
+  .lab-numbers { grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .lab-quick { margin-inline: auto }
+  .heat-grid { gap: 2px }
+  .heat-readout .lab-numbers dd { font-size: .79rem }
+  .tensor-map { grid-template-columns: repeat(3,minmax(0,1fr)) }
+}
+@container math (max-width: 800px) {
+  .lab-navigation { position: relative }
+  .lab-context { display: flex; justify-content: space-between; width: 100%; font-size: .74rem; color: var(--secondary); align-items: center }
+  .lab-context code { color: var(--ink); font-size: .78rem }
+  .lab-workspace { grid-template-columns: minmax(0,1fr) }
+  .lab-side { border-right: 0; border-bottom: 1px solid var(--line) }
+  .lab-navigation .lab-actions { max-width: none; flex-basis: 100% }
+  .lab-quick { gap: .25rem; width: 100%; justify-content: space-between }
+  .lab-quick button { padding-inline: .65rem }
+  .lab-intro .equation { display: inline; margin-right: .5rem; font-size: 1.06rem }
+  .lab-intro p { margin-bottom: .4rem }
+  .facts { grid-template-columns: minmax(0,1fr) }
+  #lab-controls { gap: .55rem .9rem; margin-top: .72rem }
+  .heat-layout { gap: 1.5rem }
+  .lab-numbers { grid-template-columns: repeat(auto-fit,minmax(6.4rem,1fr)) }
+  .vector-bars { height: 4.5rem }
+  .lab-footer { padding-inline: 1rem; justify-content: space-between }
+  .lab-footer span { order: 1; flex-basis: 100% }
+}
+@container math (max-width: 580px) {
+  .lab-toolbar,.lab-navigation { padding: .75rem; gap: .45rem }
+  .lab-toolbar .lab-actions { width: 100% }
+  .lab-digits { justify-content: center; flex: 1 }
+  #lab-model { flex: 1 }
+  .lab-metrics { grid-template-columns: repeat(6,minmax(0,1fr)); row-gap: .5rem; padding: .5rem 0 .65rem }
+  .lab-metrics > div { grid-column: span 2 }
+  .lab-metrics > div:nth-child(-n+2) { grid-column: span 3 }
+  .lab-metrics > div:nth-child(3) { border-left: none }
+  .lab-metrics strong { font-size: .84rem; letter-spacing: -.05em }
+  .lab-metrics > div:nth-child(-n+2) strong { font-size: 1.05rem }
+  .lab-metrics span, .lab-numbers dt { font-size: .715rem }
+  .lab-quick { gap: 0 }
+  .lab-quick button { font-size: .74rem; padding: .32rem .4rem }
+  .lab-quick button[aria-pressed=true] { font-weight: 500 }
+  .lab-side, .lab-output { padding: 1rem .85rem }
+  .lab-intro p { font-size: .83rem }
+  .lab-intro h3 { font-size: 1.02rem }
+  #lab-topics { font-size: .81rem }
+  .heat-layout { grid-template-columns: minmax(0,1fr); gap: 1rem }
+  .heat-grid { gap: 3px; max-width: 20rem }
+  .heat-legend { max-width: 20rem; margin-inline: auto }
+  .heat-pair { font-size: .96rem }
+  .heat-value { float: right; margin: -1.7rem 0 0; font-size: 1.4rem }
+  .lab-numbers, .heat-readout .lab-numbers { grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .lab-reading summary span:first-child { flex: none }
+  .lab-reading summary > span + span { white-space: normal; line-height: 1.4 }
+  .fact .equation { font-size: 1.05rem }
+  .prob-plot { gap: .08rem .32rem }
+  .prob-plot button { padding: .3rem .1rem; grid-template-columns: .95rem 1fr 3.56rem; gap: .15rem }
+  .prob-plot b { font-size: .68rem }
+  .stride-map, .lab-route { gap: .2rem }
+  .stride-map code, .stride-map span, .stride-map b, .lab-route code { font-size: .68rem }
+  .lab-route small { font-size: .68rem }
+  .lab-tokens small, .lab-tokens > span { font-size: .6rem }
+  .lab-tokens b { font-size: .85rem }
+  .tensor-map, .network-path { grid-template-columns: repeat(3,minmax(0,1fr)); gap: .22rem }
+  .tensor-map code, .network-path button { font-size: .67rem }
+  .lab-curve text { font-size: 12px }
+  .calculation { font-size: .77rem; padding: .65rem }
+  .lab-hint { padding-inline: .8rem }
+}
+@container math (max-width: 352px) {
+  .lab-toolbar .lab-actions, .lab-navigation .lab-actions { gap: .3rem }
+  .lab-quick button { padding: .35rem .19rem; font-size: .715rem }
+  .lab-segment button { padding: .35rem .52rem }
+  .lab-primary, .lab-light { padding-inline: .54rem }
+  .lab-metrics strong { font-size: .75rem }
+  .lab-slider, .lab-select, .lab-slider output, .lab-shell select { font-size: .745rem }
+  .tensor-map, .network-path { grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .heat-value { font-size: 1.14rem; margin-top: -1.45rem }
+}
+@media (max-width: 550px) {
+  .hero-links { flex-wrap: wrap; gap: .55rem }
+  .hero-links .quick-run { display: none }
+  .hero-links .button { padding-inline: .85rem }
+}
+@media (max-width: 360px) {
+  .hero-links .button { font-size: .845rem; padding-inline: .7rem }
+  .note-nav select { font-size: .76rem }
+  .source-notes summary, .to-exercise { font-size: .77rem }
+}
+
+.lab-extra { display: flex; flex-wrap: wrap; gap: .3rem 1rem; margin-top: .65rem }
+.gen-steps { display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: .35rem; margin-top: .5rem }
+.gen-steps button { display: grid; gap: .3rem; border: 1px solid var(--border); border-radius: 6px; padding: .4rem 0 }
+.gen-steps button:last-child { border-style: dashed }
+.gen-steps button[aria-pressed=true], .gen-steps button:hover { border-color: var(--focus); background: var(--panel) }
+.gen-steps small { font-size: .7rem; color: var(--secondary) }
+.gen-steps b, .gen-prefix { font: 550 1.05rem var(--mono) }
+.gen-prefix { letter-spacing: .12em; margin-block: .55rem; overflow-wrap: anywhere }
+.gen-prefix del { color: var(--secondary); margin-right: .35rem }
+.gen-prefix span { color: var(--teal) }
+.lab-tokens.groups span { font-size: .9rem; font-weight: 550 }
+.lab-tokens.groups small { color: inherit }

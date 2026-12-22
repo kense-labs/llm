@@ -151,8 +151,8 @@ CHAPTERS = [
         "loss", "损失", "只为需要预测的符号计算损失", "crossentropy_softmax_backward",
         "训练 <code>R9608=8069</code> 时，等号位置的标签是 8。更早的提示词位置用 <code>-1</code> 标记，"
         "跳过这些位置。把其余位置的负对数概率求平均，就得到本批次的交叉熵。",
-        "N 为有效标签数 · 目标类别为 y",
-        "∂loss/∂logitsᵢ = (pᵢ − 𝟙[i = y]) / N",
+        "n 为有效标签数 · 目标类别为 y",
+        "∂loss/∂logitsᵢ = (pᵢ − 𝟙[i = y]) / n",
         [("词表概率", "softmax_forward"), ("忽略掩码", "crossentropy_forward"),
          ("合并求导", "crossentropy_softmax_backward")],
     ),

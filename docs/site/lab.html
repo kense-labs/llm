@@ -1,0 +1,82 @@
+<section class="bounds section" id="math" aria-labelledby="lab-title">
+      <div class="section-head">
+        <div>
+          <h2 id="lab-title">数学实验室</h2>
+          <p>换一组数字，在浏览器里运行 <code>llm.k</code>。同一份权重、输入和梯度贯穿 {{N}} 节实验。</p>
+        </div>
+        <a class="more" href="#math-basics">先读数学基础与符号 ↓</a>
+      </div>
+      <div class="lab-shell">
+        <div class="lab-toolbar">
+          <div class="lab-actions">
+            <div class="lab-segment" id="lab-task" role="group" aria-label="数字任务">
+              <button data-task="R" aria-pressed="true">反转</button>
+              <button data-task="S" aria-pressed="false">排序</button>
+            </div>
+            <label class="lab-digits"><span id="lab-prefix">R</span><input aria-label="输入四位数字" id="lab-input"
+              type="text" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off"
+              spellcheck="false" value="9608" aria-describedby="lab-hint"><span>=</span></label>
+            <button id="lab-random" class="lab-icon" aria-label="换一组数字" title="换一组数字">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 6h3c5 0 6 12 11 12h4m-3-3 3 3-3 3M3 18h3c2 0 3-2 4-4m4-5c1-2 2-3 4-3h3m-3-3 3 3-3 3"/></svg>
+            </button>
+          </div>
+          <div class="lab-actions">
+            <select id="lab-model" aria-label="模型起点">
+              <option value="trained">已训练 400 步</option>
+              <option value="fresh">随机初始化</option>
+            </select>
+            <button id="lab-train" class="lab-primary" disabled>试训一步</button>
+            <button id="lab-reset" class="lab-light">重置</button>
+          </div>
+        </div>
+        <div id="lab-hint" class="lab-hint" role="status">正在加载本地 K 模型…</div>
+        <div class="lab-metrics" aria-live="polite" aria-atomic="true">
+          <div><span>正确答案</span><strong id="lab-answer">—</strong></div>
+          <div><span>自主生成</span><strong id="lab-greedy">—</strong></div>
+          <div><span>平均损失</span><strong id="lab-loss">—</strong></div>
+          <div><span>梯度范数</span><strong id="lab-norm">—</strong></div>
+          <div><span>本地试训</span><strong id="lab-step">0</strong></div>
+        </div>
+        <div class="lab-navigation" id="lab-lesson">
+          {{ANCHORS}}
+          <a class="lab-context" href="#math"><code id="lab-context"></code><span>改输入或试训 ↑</span></a>
+          <div class="lab-actions">
+            <button id="lab-prev" class="lab-icon" aria-label="上一节实验">←</button>
+            <select id="lab-topics" aria-label="选择数学实验">{{TOPICS}}</select>
+            <button id="lab-next" class="lab-icon" aria-label="下一节实验">→</button>
+          </div>
+          <div class="lab-quick" role="group" aria-label="常用实验">
+            <button data-open="overview">目标</button>
+            <button data-open="att-fwd">注意力</button>
+            <button data-open="loss">损失</button>
+            <button data-open="model-backward">验梯度</button>
+            <button data-open="adamw">更新</button>
+            <button data-open="sample-ckpt">采样</button>
+          </div>
+        </div>
+        <div class="lab-workspace">
+          <div class="lab-side">
+{{INTRO}}
+            <div id="lab-controls"></div>
+          </div>
+          <div class="lab-output" id="lab-output" role="region" aria-label="实验数值与图形"></div>
+        </div>
+        <div class="lab-footer">
+          <a href="#math-overview" id="lab-masks">监督位置 5 / 5</a>
+          <span>↵ 表示结束符。试训只用当前样本，优化器从零开始。刷新或重置会清除试训结果。</span>
+          <a href="https://github.com/kense-labs/llm/blob/main/lab.k" target="_blank" rel="noreferrer">K 运行入口 ↗</a>
+        </div>
+        <input type="file" hidden id="lab-import" accept=".bin,.llmk" aria-label="选择四位数字模型文件">
+      </div>
+      <details id="lab-theory" class="lab-reading" open>
+        <summary><span>公式推导</span><span id="lab-proof-title"></span></summary>
+        {{PROOFS}}
+      </details>
+      <details id="math-basics" class="lab-reading">
+        <summary><span>数学基础与符号</span><span>从向量到反向传播</span></summary>
+        <div class="facts">{{BASICS}}</div>
+      </details>
+      <script id="k-layout" type="application/json">{{LAYOUT}}</script>
+      <script id="k-wasm" type="application/octet-stream">{{ENGINE}}</script>
+      <script id="k-checkpoint" type="application/octet-stream">{{WEIGHTS}}</script>
+    </section>

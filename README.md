@@ -2,10 +2,21 @@
 
 [![Pages](https://github.com/kense-labs/llm/actions/workflows/pages.yml/badge.svg)](https://github.com/kense-labs/llm/actions/workflows/pages.yml)
 
-**[打开交互式源码导读 →](https://kense-labs.github.io/llm/)** · [因果注意力](https://kense-labs.github.io/llm/#step-att-fwd) · [参数与内存](https://kense-labs.github.io/llm/#explorer) · [训练记录](https://kense-labs.github.io/llm/#benchmarks)
+**[打开交互式源码导读 →](https://kense-labs.github.io/llm/)** · [数学实验室](https://kense-labs.github.io/llm/#math) · [数学基础](https://kense-labs.github.io/llm/#math-basics) · [参数与内存](https://kense-labs.github.io/llm/#explorer) · [训练记录](https://kense-labs.github.io/llm/#benchmarks)
 
 用 [K 语言](https://kense-labs.github.io/klang/README.zh-CN.html) 从头实现 GPT-2。训练和采样只依赖 K 标准库，在 CPU 上即可运行。
 实现参考 [llm.c 的 train_gpt2.c](https://github.com/karpathy/llm.c/blob/master/train_gpt2.c)，把前向传播、手写梯度和 AdamW 更新放在同一个 [llm.k](llm.k) 文件中。
+
+## 在浏览器里跑一次 GPT-2
+
+[19 节导读](https://kense-labs.github.io/llm/#walkthrough)按源码顺序组织。点代码行能读到对应的分段说明，点「公式与实验」可用当前样本重算这一节。每条推导都链接回对应源码。
+
+1. 在[训练目标](https://kense-labs.github.io/llm/#math-overview)输入四位数字，切换排序或反转。点答案中的符号可以单独关闭它的监督。
+2. 打开[因果注意力](https://kense-labs.github.io/llm/#math-att-fwd)，选一个头和矩阵中的一格，再对照[分数的梯度](https://kense-labs.github.io/llm/#math-att-bwd)。
+3. 用[中心差分](https://kense-labs.github.io/llm/#math-model-backward)验证任意参数的导数，沿[反向路径](https://kense-labs.github.io/llm/#math-gradients)查看各层梯度，或按有效标签数[合并微批次](https://kense-labs.github.io/llm/#math-microbatch)。用 [AdamW](https://kense-labs.github.io/llm/#math-adamw) 预测下一步权重，点击「试训一步」核对。
+4. 在[逐步生成](https://kense-labs.github.io/llm/#math-generation)中对比正确前缀与模型生成的前缀。到[检查点](https://kense-labs.github.io/llm/#math-checkpoint)下载当前权重，或重新载入同形状的四位数字模型。
+
+网页通过 [lab.k](lab.k) 调用 [llm.k](llm.k)，用 WebAssembly 在本机计算，无需服务端。内置权重来自下面的 400 步训练，也可以从种子 42 随机初始化。单样本试训从零动量重新计步，每轮最多 100 步。更改输入会保留本轮权重，重置会回到所选起点。检查点只含配置和权重。命令行的 `sample` 用于字节模型，四位数字检查点可在网页中恢复。
 
 ## 快速开始
 
@@ -51,12 +62,26 @@ R9608=8069  (want 8069) OK
 
 ## 构建导读网站
 
-本地可以用浏览器直接打开 [docs/index.html](docs/index.html)。按 `⌘K` 或 `Ctrl K` 搜索章节、函数和行号，按 `J` 或 `K` 前后切换章节。
+本地可以直接用支持 WebAssembly 的浏览器打开 [docs/index.html](docs/index.html)。按 `⌘K` 或 `Ctrl K` 搜索数学概念、章节、函数和行号，在导读中按 `J` 或 `K` 前后切换章节。
 
 ```sh
 python3 docs/build_site.py --check
 ```
 
-生成器只使用 Python 标准库。章节说明与源码锚点在 [docs/guide.py](docs/guide.py)，页面模板、样式、脚本和训练数据在 [docs/site](docs/site)。修改源码或网站后请一并提交重新生成的 `docs/index.html`。
+生成器只用 Python 标准库。章节在 [guide.py](docs/guide.py)，[分段讲解](docs/notes.txt)与[数学推导](docs/formulas.txt)按同一顺序分组。每段从指定的行号起，到下一段前结束。构建时校验行首锚点、章节边界、张量字段、站内链接和渲染后的源码。页面脚本在 [docs/site](docs/site)，[docs/lab](docs/lab) 存放可复用的 WebAssembly、数字权重和内容摘要。
+
+### 重建浏览器中的 K 程序
+
+修改 `llm.k` 或 `lab.k` 后应重新编译。当前产物使用 K 0.8.5 和 WASI SDK 25。设置 `WASI_SDK_PATH` 指向本地 SDK 根目录。普通页面编辑可以跳过第一条命令。若要重新训练内置数字模型，给第一条命令添加 `--retrain`。
+
+```sh
+python3 docs/build_lab.py
+python3 docs/build_site.py --check
+mkdir -p build
+k build -O3 -o build/lab-native lab.k
+node docs/test_lab.cjs build/lab-native
+```
+
+测试会逐项对照原生程序和 WebAssembly 的六条数组、生成分数和符号，验证掩码、连续试训、上下文截取、微批次梯度及全部实验的渲染。提交网页修改时一并提交生成的 `docs/index.html`。
 
 推送到 `main` 后，[Pages 工作流](.github/workflows/pages.yml) 会运行 K 测试、核对导读与源码、发布到 GitHub Pages，并比对线上页面与构建产物的 SHA-256。

@@ -30,7 +30,7 @@
     }
   }
 
-  const menus = all("details");
+  const menus = all(".topbar details");
   function close_menus(except) {
     for (const menu of menus) {
       if (menu !== except && menu.open) menu.open = false;
@@ -42,7 +42,7 @@
   document.addEventListener("focusin", event => close_menus(event.target.closest("details")));
   document.addEventListener("keydown", event => {
     if (event.key !== "Escape") return;
-    const open = $("details[open]");
+    const open = $(".topbar details[open]");
     if (open) {
       open.open = false;
       $("summary", open).focus();
@@ -199,6 +199,19 @@
     position_lens(animate);
   }
 
+  function select_note(card, line, expand) {
+    const section = $(".source-notes", card);
+    const notes = all(".line-note", section);
+    const i = notes.findIndex(note => first_line(note) <= line && line <= last_line(note));
+    if (i < 0) return;
+    if (expand) section.open = true;
+    $("select", section).selectedIndex = i;
+    notes.forEach((note, j) => { note.hidden = i !== j; });
+    const [prev, next] = all("button", section);
+    prev.disabled = i === 0;
+    next.disabled = i === notes.length - 1;
+  }
+
   function activate(index, selection = null, origin = "action") {
     const card = cards[index];
     if (!card) return;
@@ -206,6 +219,7 @@
     const old = $(".focus-chip[aria-pressed=true]");
     if (old) old.setAttribute("aria-pressed", "false");
     if (selection?.chip) selection.chip.setAttribute("aria-pressed", "true");
+    if (selection) select_note(card, selection.first, !selection.chip);
 
     if (index !== active) {
       cards[active]?.classList.remove("is-active");
@@ -237,6 +251,12 @@
     if (!card) return;
     activate(index, selection);
     card.scrollIntoView({ block: "start", behavior: "instant" });
+    if (selection && !selection.chip) {
+      const notes = $(".source-notes", card);
+      if (notes.getBoundingClientRect().bottom > innerHeight - 12) {
+        notes.scrollIntoView({ block: "start", behavior: "instant" });
+      }
+    }
     if (update_url) {
       const anchor = selection ? "L" + first + (last > first ? "-L" + last : "") : card.id;
       history.replaceState(null, "", "#" + anchor);
@@ -261,8 +281,32 @@
   window.addEventListener("hashchange", follow_hash);
 
   cards.forEach((card, index) => {
+    const details = $(".source-notes", card);
+    const select = $("select", details);
+    const notes = all(".line-note", details);
+    const [prev, next] = all("button", details);
+    const read_note = i => {
+      if (!notes[i]) return;
+      const start = first_line(notes[i]);
+      const end = last_line(notes[i]);
+      activate(index, { first: start, last: end });
+      history.replaceState(null, "", "#L" + start + "-L" + end);
+      const box = details.getBoundingClientRect();
+      if (box.bottom > innerHeight || box.top < (mobile.matches ? stage.getBoundingClientRect().bottom : 65)) {
+        details.scrollIntoView({ block: "start", behavior: "instant" });
+      }
+    };
+    select_note(card, first_line(card), false);
+    prev.onclick = () => read_note(select.selectedIndex - 1);
+    next.onclick = () => read_note(select.selectedIndex + 1);
+    select.onchange = () => read_note(select.selectedIndex);
+    $("summary", details).onclick = event => {
+      event.preventDefault();
+      if (details.open) details.open = false;
+      else read_note(select.selectedIndex);
+    };
     card.onclick = event => {
-      if (event.target.closest("a") || window.getSelection()?.toString()) return;
+      if (event.target.closest("a, details") || window.getSelection()?.toString()) return;
       const chip = event.target.closest(".focus-chip");
       if (chip && chip.getAttribute("aria-pressed") !== "true") {
         jump(index, { first: first_line(chip), last: last_line(chip), chip });
@@ -363,6 +407,21 @@
   const query = $("#query");
   const results = $("#results");
   const titles = cards.map(card => $("h3", card).textContent);
+  const annotations = all(".line-note, .lab-intro, .lab-reading .fact").map(item => {
+    const topic = item.dataset.view || item.closest("[data-lesson]")?.dataset.lesson;
+    const match = item.classList.contains("line-note");
+    const label = match ? "L" + first_line(item) : topic ? "实验" : "基础";
+    const name = $("h3, h4, .note-link", item).textContent;
+    return { name, label, text: item.textContent.toLowerCase(), open() {
+      if (match) return jump_to_line(first_line(item), last_line(item));
+      if (topic) math_lab.select(topic, true);
+      const parent = item.closest("details");
+      if (parent) {
+        parent.open = true;
+        item.scrollIntoView({ block: "start", behavior: "instant" });
+      }
+    } };
+  });
   const declarations = source.map(line => /^(?:(?:checkfree|root) )?(?:fn|struct|const) (\w+)/.exec(line)?.[1]);
   function search() {
     const term = query.value.trim().toLowerCase();
@@ -388,6 +447,9 @@
           if (declarations[i]?.toLowerCase().includes(term)) matches.push(hit);
           else hits.push(hit);
         });
+        for (const item of annotations) {
+          if (item.text.includes(term)) matches.push([item.label, item.name, item.open]);
+        }
         matches.push(...hits);
       }
     }

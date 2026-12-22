@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>llm.k · 用 K 语言实现 GPT-2</title>
-  <meta name="description" content="跟随 {{COUNT}} 节中文导读，逐行阅读纯 K 实现的 GPT-2。查看手写梯度，估算训练内存，在 CPU 上训练一个小模型。">
+  <meta name="description" content="跟随 {{COUNT}} 节中文导读与数学实验，在浏览器里运行纯 K 实现的 GPT-2。逐段读源码，推导公式，查看注意力，验证手写梯度并试训模型。">
   <link rel="canonical" href="https://kense-labs.github.io/llm/">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,{{FAVICON}}">
   <script>
@@ -54,6 +54,8 @@
           <summary class="chip">目录 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
           <div class="menu">
             <a href="#walkthrough">逐行导读</a>
+            <a href="#math">数学实验室</a>
+            <a href="#math-basics">数学基础</a>
             <a href="#explorer">参数与内存</a>
             <a href="#benchmarks">训练曲线</a>
             <a href="#kaggle">运行示例</a>
@@ -87,10 +89,11 @@
             </span>
           </button>
         </h1>
-        <p class="lead">输入 <code>R9608=</code>，模型如何学会写出 <code>8069</code>？跟着 {{COUNT}} 节中文导读，从词嵌入和因果注意力读到手写梯度，用 K 标准库在 CPU 上训练一个小型 GPT-2。</p>
+        <p class="lead">输入 <code>R9608=</code>，模型如何学会写出 <code>8069</code>？{{COUNT}} 节中文导读把源码与公式连在一起。你可以在浏览器里改动输入，观察注意力和梯度如何变化。</p>
         <div class="hero-links">
           <a class="button primary" href="#walkthrough">开始逐行导读 <span aria-hidden="true">→</span></a>
-          <a class="button" href="#kaggle">运行示例</a>
+          <a class="button" href="#math">数学实验室</a>
+          <a class="button quick-run" href="#kaggle">运行示例</a>
         </div>
       </div>
       <div class="cmd-dock" role="region" aria-label="快速开始">
@@ -107,7 +110,7 @@
       <div class="section-head">
         <div>
           <h2 id="guide-title">逐行读懂 llm.k</h2>
-          <p>滚动讲解，源码会跟着定位。选中代码行可以回到对应的讲解。</p>
+          <p>滚动时源码跟随讲解。点选一行读分段说明，或打开本节的公式与实验。</p>
         </div>
         <a class="more" href="https://github.com/kense-labs/llm/blob/main/llm.k">在 GitHub 阅读 {{LINES}} 行源码 ↗</a>
       </div>
@@ -146,6 +149,8 @@
         </div>
       </div>
     </section>
+
+    {{LAB}}
 
     <section id="explorer" class="bounds section" aria-labelledby="calc-title">
       <div class="section-head">
@@ -234,9 +239,9 @@
     </svg>
   </button>
 
-  <dialog id="search" aria-label="搜索导读和源码">
+  <dialog id="search" aria-label="搜索导读、数学和源码">
     <div class="search-bar">
-      <input id="query" type="search" autocomplete="off" placeholder="搜索章节、函数或行号，如 L480" aria-label="搜索章节、函数或行号">
+      <input id="query" type="search" autocomplete="off" placeholder="搜索数学、章节、函数或行号，如 L480" aria-label="搜索数学、章节、函数或行号">
       <button id="close-search" class="mini" aria-label="关闭搜索">Esc</button>
     </div>
     <div id="results"></div>
