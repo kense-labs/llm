@@ -290,6 +290,8 @@ h2 { font-size: clamp(1.7rem, 2.55vw, 2.25rem); font-weight: 560; line-height: 1
 .reader {
   --stage-size: min(48rem, 100dvh - var(--bar) - 2rem);
   --sticky: calc(var(--bar) + 1rem);
+  --reading-top: 0px;
+  --reading-line: calc(var(--reading-top) + (100vh - var(--reading-top)) * .34);
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.32fr);
   gap: 1.65rem;
@@ -301,16 +303,20 @@ h2 { font-size: clamp(1.7rem, 2.55vw, 2.25rem); font-weight: 560; line-height: 1
   border: 1px solid var(--line);
   border-left: 3px solid transparent;
   border-radius: var(--radius);
-  scroll-margin-top: 1rem;
+  /* A native #step link and scrollIntoView must land on the same card,
+     even when the 34% reading line is below the height of a short card. */
+  scroll-margin-top: max(1rem, var(--reading-top) - var(--bar), var(--reading-line) - var(--bar) - 9rem);
   min-width: 0;
   cursor: pointer;
-  transition: border-color 220ms var(--ease), background-color 220ms var(--ease), box-shadow 220ms var(--ease);
+  opacity: .68;
+  transition: opacity 220ms var(--ease), border-color 220ms var(--ease), background-color 220ms var(--ease), box-shadow 220ms var(--ease);
 }
-.k-step-card:hover { border-color: var(--border) }
+.k-step-card:hover, .k-step-card:focus-within { opacity: .94; border-color: var(--border) }
 .k-step-card.is-active {
-  border-color: color-mix(in srgb, var(--accent) 28%, var(--border));
+  opacity: 1;
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--border));
   border-left-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 2.5%, var(--bg));
+  background: color-mix(in srgb, var(--accent) 3.5%, var(--bg));
   box-shadow: var(--shadow);
 }
 .step-meta { gap: .6rem; color: var(--secondary); font-size: .78rem }
@@ -361,6 +367,8 @@ h3 { font-size: 1.16rem; line-height: 1.4; font-weight: 600; letter-spacing: -.0
 .viewport { flex: 1 1 0; min-height: 0; overflow: auto; scrollbar-width: thin; overflow-anchor: none }
 .viewport:focus-visible { outline-offset: -2px }
 #code-pre {
+  --gutter: 3.4rem;
+  --glide: cubic-bezier(.16, 1, .3, 1);
   position: relative;
   min-width: 100%;
   width: max-content;
@@ -369,27 +377,36 @@ h3 { font-size: 1.16rem; line-height: 1.4; font-weight: 600; letter-spacing: -.0
   font: 400 13px/21px var(--mono);
   tab-size: 4;
 }
-#code-lines { display: flex; flex-direction: column; white-space: normal }
-.k-sc-row { display: flex; cursor: text; min-height: 21px; white-space: pre }
+#code-lines { display: flex; flex-direction: column; white-space: normal; overflow: clip }
+.k-sc-row {
+  display: flex;
+  cursor: text;
+  min-height: 21px;
+  white-space: pre;
+  transition: background-color 340ms ease;
+}
 .k-sc-ln {
   position: sticky;
   left: 0;
   z-index: 1;
   flex: none;
-  width: 3.4rem;
+  width: var(--gutter);
   padding-right: .85rem;
   text-align: right;
   user-select: none;
   font-size: .72rem;
-  color: var(--muted);
+  color: color-mix(in srgb, var(--muted) 52%, transparent);
   background: var(--code-bg);
   cursor: pointer;
+  transition: color 260ms ease;
 }
-.k-sc-txt { padding-right: 1.25rem; transition: opacity .2s ease }
+.k-sc-txt, .k-sc-ghost-out { padding-right: 1.25rem; opacity: var(--sc-opacity, 1) }
+.k-sc-txt { transition: opacity 340ms var(--ease) }
 .k-sc-row:hover { background: color-mix(in srgb, var(--accent) 6%, transparent) }
-.has-focus .k-sc-row:not(.is-focus) .k-sc-txt { opacity: .52 }
-.has-focus:hover .k-sc-row .k-sc-txt { opacity: 1 }
-.is-focus .k-sc-ln { color: var(--focus); font-weight: 550 }
+.has-focus .k-sc-row:not(.is-focus), .has-focus .is-context { --sc-opacity: .32 }
+.has-focus:hover .k-sc-row:not(.is-focus), .has-focus:hover .is-context { --sc-opacity: .72 }
+.has-focus .k-sc-ln { color: color-mix(in srgb, var(--muted) calc(var(--sc-opacity, 1) * 100%), transparent) }
+.has-focus .is-focus .k-sc-ln { color: var(--focus); font-weight: 600 }
 #code-lens {
   position: absolute;
   top: 0;
@@ -398,10 +415,55 @@ h3 { font-size: 1.16rem; line-height: 1.4; font-weight: 600; letter-spacing: -.0
   z-index: 2;
   pointer-events: none;
   border-left: 3px solid var(--accent);
-  background: color-mix(in srgb, var(--accent) 5%, transparent);
-  transition: transform .36s var(--ease), height .36s var(--ease), opacity .22s;
+  background: color-mix(in srgb, var(--accent) 7.5%, transparent);
+  transition: opacity 280ms var(--ease);
 }
 .viewport:not(.has-focus) #code-lens { opacity: 0 }
+/* Limit animation to code text. The sticky gutter masks horizontal arrivals,
+   and the clipped layer never enlarges the scroll range or intercepts input. */
+.k-sc-ghosts {
+  position: absolute;
+  left: var(--gutter);
+  right: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+.k-sc-ghosts:empty { display: none }
+.k-sc-ghost-out {
+  position: absolute;
+  left: 0;
+  right: 0;
+  animation: kScGhostFlyOut 420ms cubic-bezier(.32, 0, .67, 0) var(--sc-d) both;
+}
+.k-sc-row-arrive > .k-sc-txt { animation: kScFocusArrive 600ms var(--glide) var(--sc-d) both }
+.k-sc-row-enter > .k-sc-txt { animation: kScRowFlyIn 680ms var(--glide) var(--sc-d) both }
+.k-sc-row-glide > .k-sc-txt { animation: kScRowGlide 720ms var(--glide) both }
+.k-sc-row.is-changed { animation: kScMorphSweep 900ms var(--glide) var(--sc-d) both }
+@keyframes kScFocusArrive {
+  from { opacity: 0; transform: translate3d(var(--sc-x), var(--sc-y), 0) }
+  45% { opacity: .78 }
+  to { opacity: 1; transform: translate3d(0, 0, 0) }
+}
+@keyframes kScRowFlyIn {
+  from { opacity: 0; transform: translate3d(var(--sc-x), var(--sc-y), 0) scale(.985) }
+  45% { opacity: calc(.72 * var(--sc-opacity, 1)) }
+  to { opacity: var(--sc-opacity, 1); transform: translate3d(0, 0, 0) scale(1) }
+}
+@keyframes kScGhostFlyOut {
+  from { opacity: calc(.52 * var(--sc-opacity, 1)); transform: translate3d(0, 0, 0) }
+  55% { opacity: calc(.14 * var(--sc-opacity, 1)) }
+  to { opacity: 0; transform: translate3d(var(--sc-x), var(--sc-y), 0) scale(.985) }
+}
+@keyframes kScRowGlide {
+  from { transform: translateY(var(--sc-y)) }
+  to { transform: translateY(0) }
+}
+@keyframes kScMorphSweep {
+  from { background-color: color-mix(in srgb, var(--accent) 4%, transparent) }
+  55% { background-color: color-mix(in srgb, var(--accent) 1.8%, transparent) }
+  to { background-color: transparent }
+}
 .tok-cm { color: var(--doc-comment) }
 .tok-kw { color: var(--doc-keyword); font-weight: 550 }
 .tok-num { color: var(--doc-number) }
@@ -413,7 +475,7 @@ h3 { font-size: 1.16rem; line-height: 1.4; font-weight: 600; letter-spacing: -.0
 .tok-op { color: var(--doc-op) }
 /* Indentation is only compressed visually. textContent retains the exact K source. */
 .wrap #code-pre { width: 100% }
-.wrap .k-sc-txt {
+.wrap .k-sc-txt, .wrap .k-sc-ghost-out {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   padding-right: .75rem;
@@ -520,6 +582,7 @@ body:has(dialog[open]) { overflow: hidden }
   .reader {
     --sticky: var(--bar);
     --stage-size: min(24rem, 42dvh);
+    --reading-top: calc(var(--bar) + var(--stage-size) + .5rem);
     display: flex;
     flex-direction: column;
     align-items: stretch;
@@ -533,9 +596,8 @@ body:has(dialog[open]) { overflow: hidden }
     background: var(--bg);
   }
   .steps { padding: 4px 0 1.5rem }
-  .k-step-card { scroll-margin-top: calc(var(--stage-size) + .5rem) }
   .code-foot { display: none }
-  .wrap .k-sc-txt { padding-left: min(calc(var(--depth) * 1.3ch), 13%) }
+  .wrap .k-sc-txt, .wrap .k-sc-ghost-out { padding-left: min(calc(var(--depth) * 1.3ch), 13%) }
   .code-bar { padding: 5px 9px }
   .pipeline { padding: 3px 6px }
   .code-tools button, .pipe-node { height: 28px }
@@ -562,9 +624,9 @@ body:has(dialog[open]) { overflow: hidden }
   .section-head { margin-bottom: 1.15rem; gap: .65rem }
   .section-head p { font-size: .9rem }
   .stage-nav select { font-size: .82rem }
-  #code-pre { font-size: 12px; line-height: 20px }
+  #code-pre { --gutter: 2.8rem; font-size: 12px; line-height: 20px }
   .k-sc-row { min-height: 20px }
-  .k-sc-ln { width: 2.8rem; padding-right: .6rem; font-size: .67rem }
+  .k-sc-ln { padding-right: .6rem; font-size: .67rem }
   .code-tools { gap: 1px }
   .code-tools button { padding-inline: 6px }
   .k-step-card p { font-size: .91rem }

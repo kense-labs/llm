@@ -234,7 +234,7 @@ def render_html(lines: list[str], steps: list[Step]) -> str:
         "CARDS": "".join(render_card(i, step) for i, step in enumerate(steps, 1)),
         "CHARTS": render_charts(),
         "CSS": (SITE / "style.css").read_text(encoding="utf-8"),
-        "JS": (SITE / "site.js").read_text(encoding="utf-8"),
+        "JS": "\n".join((SITE / name).read_text(encoding="utf-8") for name in ("scrollycoding.js", "site.js")),
     }
     template = (SITE / "template.html").read_text(encoding="utf-8")
     return re.sub(r"{{([A-Z]+)}}", lambda m: str(replacements[m[1]]), template)

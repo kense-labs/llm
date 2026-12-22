@@ -55,6 +55,7 @@ jobs:
       - name: Verify source, links and the offline copy
         id: site
         run: |
+          node --check docs/site/scrollycoding.js
           node --check docs/site/site.js
           python3 docs/build_site.py --out build/site/index.html --check
           cmp docs/index.html build/site/index.html

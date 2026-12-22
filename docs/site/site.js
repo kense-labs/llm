@@ -162,7 +162,7 @@
   const rows = all(".k-sc-row");
   const source = rows.map(row => $(".k-sc-txt", row).textContent);
   const viewport = $("#code-viewport");
-  const lens = $("#code-lens");
+  const move_code = create_code_motion(viewport, rows, source, reduced_motion);
   const stage = $(".stage");
   const reader = $(".reader");
   const chapters = $("#chapters");
@@ -172,8 +172,9 @@
   let active = -1;
   let first = 1;
   let last = 0;
+  let pending_focus;
 
-  function position_lens(scroll, animate) {
+  function position_lens(animate) {
     let begin = first - 1;
     let end = last - 1;
     while (begin < end && !rows[begin].offsetHeight) begin++;
@@ -184,21 +185,10 @@
       begin = first - 1;
       end = last - 1;
     }
-    const top = rows[begin].offsetTop;
-    const height = rows[end].offsetTop + rows[end].offsetHeight - top;
-    lens.style.transform = "translateY(" + top + "px)";
-    lens.style.height = height + "px";
-    if (!scroll) return;
-    const available = viewport.clientHeight;
-    const offset = height >= available * .78 ? 15 : (available - height) / 2;
-    viewport.scrollTo({
-      top: Math.max(0, top - offset),
-      left: 0,
-      behavior: animate && !reduced_motion.matches ? "smooth" : "instant",
-    });
+    move_code(begin, end, animate);
   }
 
-  function focus_lines(start, end, scroll = true, animate = true) {
+  function focus_lines(start, end, animate) {
     for (let i = first - 1; i < last; i++) rows[i].classList.remove("is-focus");
     first = start;
     last = end;
@@ -206,12 +196,13 @@
     const range = $("#stage-range");
     range.textContent = first === last ? "L" + first : "L" + first + "–" + last;
     range.href = "https://github.com/kense-labs/llm/blob/main/llm.k#L" + first + "-L" + last;
-    position_lens(scroll, animate);
+    position_lens(animate);
   }
 
-  function activate(index, selection = null, animate = true) {
+  function activate(index, selection = null, origin = "action") {
     const card = cards[index];
     if (!card) return;
+    clearTimeout(pending_focus);
     const old = $(".focus-chip[aria-pressed=true]");
     if (old) old.setAttribute("aria-pressed", "false");
     if (selection?.chip) selection.chip.setAttribute("aria-pressed", "true");
@@ -234,19 +225,18 @@
         }
       }
     }
-    focus_lines(selection?.first ?? first_line(card), selection?.last ?? last_line(card), true, animate);
-  }
-
-  function reader_offset() {
-    return parseFloat(getComputedStyle(stage).top) + (mobile.matches ? stage.offsetHeight + 8 : 4);
+    // Update the narrative immediately, but allow a fast flick to skip
+    // intermediate code transitions. Explicit selections always win.
+    const render = () => focus_lines(selection?.first ?? first_line(card), selection?.last ?? last_line(card), origin !== "initial");
+    if (origin === "scroll" && !reduced_motion.matches) pending_focus = setTimeout(render, 65);
+    else render();
   }
 
   function jump(index, selection = null, update_url = true) {
     const card = cards[index];
     if (!card) return;
     activate(index, selection);
-    const top = window.scrollY + card.getBoundingClientRect().top - reader_offset();
-    window.scrollTo({ top, behavior: "instant" });
+    card.scrollIntoView({ block: "start", behavior: "instant" });
     if (update_url) {
       const anchor = selection ? "L" + first + (last > first ? "-L" + last : "") : card.id;
       history.replaceState(null, "", "#" + anchor);
@@ -295,37 +285,46 @@
   };
   $("#btn-comments").onclick = event => {
     event.currentTarget.setAttribute("aria-pressed", !viewport.classList.toggle("hide-comments"));
-    position_lens(true, false);
+    position_lens(false);
   };
   $("#btn-wrap").onclick = event => {
     event.currentTarget.setAttribute("aria-pressed", viewport.classList.toggle("wrap"));
-    position_lens(true, false);
+    position_lens(false);
   };
 
-  // Choose the card at the reading line, including when scrolling up or skipping
-  // several chapters in one frame. Never scroll the document in this handler.
+  // K's reading line is at 34% of the visible area. On narrow screens the
+  // sticky code panel occupies the top of that area, above the narrative.
   let scheduled = false;
   function sync_reader() {
     scheduled = false;
     const region = reader.getBoundingClientRect();
     if (region.top >= innerHeight || region.bottom <= 0) return;
-    const offset = reader_offset();
-    const target = offset + Math.min(155, (innerHeight - offset) * .34);
-    let index = 0;
-    for (let i = 1; i < cards.length; i++) {
-      if (cards[i].getBoundingClientRect().top > target) break;
-      index = i;
+    const offset = mobile.matches ? parseFloat(getComputedStyle(stage).top) + stage.offsetHeight + 8 : 0;
+    const target = offset + (innerHeight - offset) * .34;
+    const edge = offset || 70;
+    let index = active;
+    let best = Infinity;
+    for (const [i, card] of cards.entries()) {
+      const { top, bottom } = card.getBoundingClientRect();
+      if (bottom < edge || top > innerHeight - 50) continue;
+      let distance = Math.abs((top + bottom) / 2 - target);
+      if (top <= target && target <= bottom) distance *= .2;
+      if (distance < best) {
+        best = distance;
+        index = i;
+      }
     }
-    if (index !== active) activate(index);
+    if (index !== active) activate(index, null, "scroll");
   }
   window.addEventListener("scroll", () => {
     if (!scheduled) requestAnimationFrame(sync_reader);
     scheduled = true;
   }, { passive: true });
-  const observer = new ResizeObserver(() => position_lens(true, false));
+  const observer = new ResizeObserver(() => position_lens(false));
   observer.observe(viewport);
   observer.observe($("#code-pre"));
-  activate(0, null, false);
+  reduced_motion.addEventListener("change", () => position_lens(false));
+  activate(0, null, "initial");
   if (location.hash) follow_hash();
   else sync_reader();
 

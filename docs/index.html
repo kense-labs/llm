@@ -311,6 +311,8 @@ h2 { font-size: clamp(1.7rem, 2.55vw, 2.25rem); font-weight: 560; line-height: 1
 .reader {
   --stage-size: min(48rem, 100dvh - var(--bar) - 2rem);
   --sticky: calc(var(--bar) + 1rem);
+  --reading-top: 0px;
+  --reading-line: calc(var(--reading-top) + (100vh - var(--reading-top)) * .34);
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.32fr);
   gap: 1.65rem;
@@ -322,16 +324,20 @@ h2 { font-size: clamp(1.7rem, 2.55vw, 2.25rem); font-weight: 560; line-height: 1
   border: 1px solid var(--line);
   border-left: 3px solid transparent;
   border-radius: var(--radius);
-  scroll-margin-top: 1rem;
+  /* A native #step link and scrollIntoView must land on the same card,
+     even when the 34% reading line is below the height of a short card. */
+  scroll-margin-top: max(1rem, var(--reading-top) - var(--bar), var(--reading-line) - var(--bar) - 9rem);
   min-width: 0;
   cursor: pointer;
-  transition: border-color 220ms var(--ease), background-color 220ms var(--ease), box-shadow 220ms var(--ease);
+  opacity: .68;
+  transition: opacity 220ms var(--ease), border-color 220ms var(--ease), background-color 220ms var(--ease), box-shadow 220ms var(--ease);
 }
-.k-step-card:hover { border-color: var(--border) }
+.k-step-card:hover, .k-step-card:focus-within { opacity: .94; border-color: var(--border) }
 .k-step-card.is-active {
-  border-color: color-mix(in srgb, var(--accent) 28%, var(--border));
+  opacity: 1;
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--border));
   border-left-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 2.5%, var(--bg));
+  background: color-mix(in srgb, var(--accent) 3.5%, var(--bg));
   box-shadow: var(--shadow);
 }
 .step-meta { gap: .6rem; color: var(--secondary); font-size: .78rem }
@@ -382,6 +388,8 @@ h3 { font-size: 1.16rem; line-height: 1.4; font-weight: 600; letter-spacing: -.0
 .viewport { flex: 1 1 0; min-height: 0; overflow: auto; scrollbar-width: thin; overflow-anchor: none }
 .viewport:focus-visible { outline-offset: -2px }
 #code-pre {
+  --gutter: 3.4rem;
+  --glide: cubic-bezier(.16, 1, .3, 1);
   position: relative;
   min-width: 100%;
   width: max-content;
@@ -390,27 +398,36 @@ h3 { font-size: 1.16rem; line-height: 1.4; font-weight: 600; letter-spacing: -.0
   font: 400 13px/21px var(--mono);
   tab-size: 4;
 }
-#code-lines { display: flex; flex-direction: column; white-space: normal }
-.k-sc-row { display: flex; cursor: text; min-height: 21px; white-space: pre }
+#code-lines { display: flex; flex-direction: column; white-space: normal; overflow: clip }
+.k-sc-row {
+  display: flex;
+  cursor: text;
+  min-height: 21px;
+  white-space: pre;
+  transition: background-color 340ms ease;
+}
 .k-sc-ln {
   position: sticky;
   left: 0;
   z-index: 1;
   flex: none;
-  width: 3.4rem;
+  width: var(--gutter);
   padding-right: .85rem;
   text-align: right;
   user-select: none;
   font-size: .72rem;
-  color: var(--muted);
+  color: color-mix(in srgb, var(--muted) 52%, transparent);
   background: var(--code-bg);
   cursor: pointer;
+  transition: color 260ms ease;
 }
-.k-sc-txt { padding-right: 1.25rem; transition: opacity .2s ease }
+.k-sc-txt, .k-sc-ghost-out { padding-right: 1.25rem; opacity: var(--sc-opacity, 1) }
+.k-sc-txt { transition: opacity 340ms var(--ease) }
 .k-sc-row:hover { background: color-mix(in srgb, var(--accent) 6%, transparent) }
-.has-focus .k-sc-row:not(.is-focus) .k-sc-txt { opacity: .52 }
-.has-focus:hover .k-sc-row .k-sc-txt { opacity: 1 }
-.is-focus .k-sc-ln { color: var(--focus); font-weight: 550 }
+.has-focus .k-sc-row:not(.is-focus), .has-focus .is-context { --sc-opacity: .32 }
+.has-focus:hover .k-sc-row:not(.is-focus), .has-focus:hover .is-context { --sc-opacity: .72 }
+.has-focus .k-sc-ln { color: color-mix(in srgb, var(--muted) calc(var(--sc-opacity, 1) * 100%), transparent) }
+.has-focus .is-focus .k-sc-ln { color: var(--focus); font-weight: 600 }
 #code-lens {
   position: absolute;
   top: 0;
@@ -419,10 +436,55 @@ h3 { font-size: 1.16rem; line-height: 1.4; font-weight: 600; letter-spacing: -.0
   z-index: 2;
   pointer-events: none;
   border-left: 3px solid var(--accent);
-  background: color-mix(in srgb, var(--accent) 5%, transparent);
-  transition: transform .36s var(--ease), height .36s var(--ease), opacity .22s;
+  background: color-mix(in srgb, var(--accent) 7.5%, transparent);
+  transition: opacity 280ms var(--ease);
 }
 .viewport:not(.has-focus) #code-lens { opacity: 0 }
+/* Limit animation to code text. The sticky gutter masks horizontal arrivals,
+   and the clipped layer never enlarges the scroll range or intercepts input. */
+.k-sc-ghosts {
+  position: absolute;
+  left: var(--gutter);
+  right: 0;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+.k-sc-ghosts:empty { display: none }
+.k-sc-ghost-out {
+  position: absolute;
+  left: 0;
+  right: 0;
+  animation: kScGhostFlyOut 420ms cubic-bezier(.32, 0, .67, 0) var(--sc-d) both;
+}
+.k-sc-row-arrive > .k-sc-txt { animation: kScFocusArrive 600ms var(--glide) var(--sc-d) both }
+.k-sc-row-enter > .k-sc-txt { animation: kScRowFlyIn 680ms var(--glide) var(--sc-d) both }
+.k-sc-row-glide > .k-sc-txt { animation: kScRowGlide 720ms var(--glide) both }
+.k-sc-row.is-changed { animation: kScMorphSweep 900ms var(--glide) var(--sc-d) both }
+@keyframes kScFocusArrive {
+  from { opacity: 0; transform: translate3d(var(--sc-x), var(--sc-y), 0) }
+  45% { opacity: .78 }
+  to { opacity: 1; transform: translate3d(0, 0, 0) }
+}
+@keyframes kScRowFlyIn {
+  from { opacity: 0; transform: translate3d(var(--sc-x), var(--sc-y), 0) scale(.985) }
+  45% { opacity: calc(.72 * var(--sc-opacity, 1)) }
+  to { opacity: var(--sc-opacity, 1); transform: translate3d(0, 0, 0) scale(1) }
+}
+@keyframes kScGhostFlyOut {
+  from { opacity: calc(.52 * var(--sc-opacity, 1)); transform: translate3d(0, 0, 0) }
+  55% { opacity: calc(.14 * var(--sc-opacity, 1)) }
+  to { opacity: 0; transform: translate3d(var(--sc-x), var(--sc-y), 0) scale(.985) }
+}
+@keyframes kScRowGlide {
+  from { transform: translateY(var(--sc-y)) }
+  to { transform: translateY(0) }
+}
+@keyframes kScMorphSweep {
+  from { background-color: color-mix(in srgb, var(--accent) 4%, transparent) }
+  55% { background-color: color-mix(in srgb, var(--accent) 1.8%, transparent) }
+  to { background-color: transparent }
+}
 .tok-cm { color: var(--doc-comment) }
 .tok-kw { color: var(--doc-keyword); font-weight: 550 }
 .tok-num { color: var(--doc-number) }
@@ -434,7 +496,7 @@ h3 { font-size: 1.16rem; line-height: 1.4; font-weight: 600; letter-spacing: -.0
 .tok-op { color: var(--doc-op) }
 /* Indentation is only compressed visually. textContent retains the exact K source. */
 .wrap #code-pre { width: 100% }
-.wrap .k-sc-txt {
+.wrap .k-sc-txt, .wrap .k-sc-ghost-out {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   padding-right: .75rem;
@@ -541,6 +603,7 @@ body:has(dialog[open]) { overflow: hidden }
   .reader {
     --sticky: var(--bar);
     --stage-size: min(24rem, 42dvh);
+    --reading-top: calc(var(--bar) + var(--stage-size) + .5rem);
     display: flex;
     flex-direction: column;
     align-items: stretch;
@@ -554,9 +617,8 @@ body:has(dialog[open]) { overflow: hidden }
     background: var(--bg);
   }
   .steps { padding: 4px 0 1.5rem }
-  .k-step-card { scroll-margin-top: calc(var(--stage-size) + .5rem) }
   .code-foot { display: none }
-  .wrap .k-sc-txt { padding-left: min(calc(var(--depth) * 1.3ch), 13%) }
+  .wrap .k-sc-txt, .wrap .k-sc-ghost-out { padding-left: min(calc(var(--depth) * 1.3ch), 13%) }
   .code-bar { padding: 5px 9px }
   .pipeline { padding: 3px 6px }
   .code-tools button, .pipe-node { height: 28px }
@@ -583,9 +645,9 @@ body:has(dialog[open]) { overflow: hidden }
   .section-head { margin-bottom: 1.15rem; gap: .65rem }
   .section-head p { font-size: .9rem }
   .stage-nav select { font-size: .82rem }
-  #code-pre { font-size: 12px; line-height: 20px }
+  #code-pre { --gutter: 2.8rem; font-size: 12px; line-height: 20px }
   .k-sc-row { min-height: 20px }
-  .k-sc-ln { width: 2.8rem; padding-right: .6rem; font-size: .67rem }
+  .k-sc-ln { padding-right: .6rem; font-size: .67rem }
   .code-tools { gap: 1px }
   .code-tools button { padding-inline: 6px }
   .k-step-card p { font-size: .91rem }
@@ -978,7 +1040,7 @@ body:has(dialog[open]) { overflow: hidden }
             </div>
             <div class="pipeline" role="group" aria-label="跳转至训练阶段"><button class="pipe-node" data-jump="0">准备</button><button class="pipe-node" data-jump="4">嵌入</button><button class="pipe-node" data-jump="6">归一化</button><button class="pipe-node" data-jump="8">线性层</button><button class="pipe-node" data-jump="10">注意力</button><button class="pipe-node" data-jump="12">前馈</button><button class="pipe-node" data-jump="14">损失</button><button class="pipe-node" data-jump="15">整网</button><button class="pipe-node" data-jump="17">优化</button><button class="pipe-node" data-jump="18">生成</button></div>
             <div class="viewport has-focus wrap" id="code-viewport" tabindex="0" role="region" aria-label="llm.k 源码">
-              <pre id="code-pre"><span id="code-lens"></span><code id="code-lines"><span class="k-sc-row comment-only" data-line="1" style="--depth:0"><span class="k-sc-ln" aria-hidden="true">1</span><span class="k-sc-txt"><span class="tok-cm">// llm.k · 用 K 实现 GPT-2 的前向传播、反向传播和训练。</span></span></span>
+              <pre id="code-pre"><span id="code-lens"></span><code class="k-sc-ghosts" aria-hidden="true" inert></code><code id="code-lines"><span class="k-sc-row comment-only" data-line="1" style="--depth:0"><span class="k-sc-ln" aria-hidden="true">1</span><span class="k-sc-txt"><span class="tok-cm">// llm.k · 用 K 实现 GPT-2 的前向传播、反向传播和训练。</span></span></span>
 <span class="k-sc-row comment-only" data-line="2" style="--depth:0"><span class="k-sc-ln" aria-hidden="true">2</span><span class="k-sc-txt"><span class="tok-cm">//</span></span></span>
 <span class="k-sc-row comment-only" data-line="3" style="--depth:0"><span class="k-sc-ln" aria-hidden="true">3</span><span class="k-sc-txt"><span class="tok-cm">// 在 main.k 中，从 model_zero_grad 开始一个训练步。</span></span></span>
 <span class="k-sc-row comment-only" data-line="4" style="--depth:0"><span class="k-sc-ln" aria-hidden="true">4</span><span class="k-sc-txt"><span class="tok-cm">// model_forward 缓存中间结果，model_backward 累加梯度，</span></span></span>
@@ -2314,6 +2376,234 @@ k test -v &amp;&amp; k build -O3 --lto --cpu=native -o build/llmk main.k
   </dialog>
   <div id="notice" role="status" aria-live="polite"></div>
   <script>
+/*
+ * Motion adapted from kense-labs/klang, docs/site/scrollycoding.js and style.css.
+ * https://kense-labs.github.io/klang/samples/01_tour.k.html
+ *
+ * MIT License
+ *
+ * Copyright (c) 2026 The K contributors
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+function create_code_motion(viewport, rows, source, reduced_motion) {
+  "use strict";
+
+  const lens = viewport.querySelector("#code-lens");
+  const ghosts = viewport.querySelector(".k-sc-ghosts");
+  const uncommented = rows.filter(row => !row.classList.contains("comment-only"));
+  const moving = new Set();
+  let previous_start = 0;
+  let previous_end = -1;
+  let glide;
+  let cleanup;
+  ghosts.addEventListener("animationend", event => event.target.remove());
+
+  // The file stays in the DOM. Find only the visible lines, including partially
+  // wrapped ones, without measuring the entire file at every chapter boundary.
+  function visible_rows(top, height) {
+    const lines = viewport.classList.contains("hide-comments") ? uncommented : rows;
+    let low = 0;
+    let high = lines.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      const row = lines[mid];
+      if (row.offsetTop + row.offsetHeight <= top) low = mid + 1;
+      else high = mid;
+    }
+    const result = [];
+    for (let i = low; i < lines.length; i++) {
+      const row = lines[i];
+      const y = row.offsetTop - top;
+      if (y >= height) break;
+      const index = Number(row.dataset.line) - 1;
+      result.push({ row, index, y, text: source[index].trim() });
+    }
+    return result;
+  }
+
+  // Match unchanged lines in order (longest common subsequence). Pair related
+  // edits inside each gap, without treating a pair of blank lines as an anchor.
+  function match_lines(before, after) {
+    const m = before.length, n = after.length;
+    const lengths = Array.from({ length: m + 1 }, () => new Uint16Array(n + 1));
+    for (let i = m - 1; i >= 0; --i) {
+      for (let j = n - 1; j >= 0; --j) {
+        const same = before[i].text && before[i].text === after[j].text;
+        lengths[i][j] = same ? 1 + lengths[i + 1][j + 1] : Math.max(lengths[i + 1][j], lengths[i][j + 1]);
+      }
+    }
+
+    const kept = new Set(), origins = new Map();
+    const edited_out = new Set(), edited_in = new Set();
+    let i = 0, j = 0;
+    while (i < m && j < n) {
+      const a = i, b = j;
+      while (i < m && j < n && (!before[i].text || before[i].text !== after[j].text)) {
+        if (lengths[i + 1][j] >= lengths[i][j + 1]) ++i;
+        else ++j;
+      }
+      const old_size = i < m && j < n ? i - a : m - a;
+      const new_size = i < m && j < n ? j - b : n - b;
+      for (let k = 0; k < Math.min(old_size, new_size); ++k) {
+        const left = before[a + k].text.match(/\w+/g) || [];
+        const right = after[b + k].text.match(/\w+/g) || [];
+        const shared = right.filter(word => left.includes(word)).length;
+        if (Math.max(old_size, new_size) <= 6 || (shared && shared * 8 >= left.length + right.length)) {
+          edited_out.add(a + k);
+          edited_in.add(b + k);
+        }
+      }
+      if (i < m && j < n) {
+        kept.add(i);
+        origins.set(j, before[i].y);
+        ++i;
+        ++j;
+      }
+    }
+    return { kept, origins, edited_out, edited_in };
+  }
+
+  // Top/bottom bands enter vertically. Middle lines alternate sides and
+  // paired edits cross in opposite directions, just as in the K tutorial.
+  function edge(i, count, width, height, direction, edited, exiting) {
+    const dx = Math.min(240, Math.max(115, Math.round(width * .44)));
+    const dy = Math.min(148, Math.round(Math.max(220, height) * .4));
+    const band = count < 5 ? 0 : Math.max(1, Math.floor(count * .18));
+    const scale = exiting ? .78 : 1;
+    const side = i % 2 ? 1 : -1;
+    if (edited) return [(exiting ? -1 : 1) * Math.round(dx * .82 * scale), side * 10 * direction];
+    if (i < band) return [side * 34, -direction * Math.round(dy * scale)];
+    if (i >= count - band) return [-side * 34, direction * Math.round(dy * scale)];
+    const offset = count > 1 ? i / (count - 1) - .5 : 0;
+    return [Math.round(side * (exiting ? -1 : 1) * dx * scale), Math.round(offset * 46 * direction)];
+  }
+
+  function fly(element, kind, [x, y], delay) {
+    element.style.setProperty("--sc-x", x + "px");
+    element.style.setProperty("--sc-y", y + "px");
+    element.style.setProperty("--sc-d", delay + "ms");
+    element.classList.add(kind);
+    if (kind !== "k-sc-ghost-out") moving.add(element);
+  }
+
+  function clear_motion() {
+    clearTimeout(cleanup);
+    glide?.cancel();
+    glide = null;
+    ghosts.replaceChildren();
+    for (const element of moving) {
+      element.classList.remove("k-sc-row-enter", "k-sc-row-arrive", "k-sc-row-glide", "is-changed");
+      for (const key of ["--sc-x", "--sc-y", "--sc-d"]) element.style.removeProperty(key);
+    }
+    moving.clear();
+  }
+
+  function arrive(lines, direction, width, height) {
+    const added = lines.filter(({ index }) => index < previous_start || index > previous_end);
+    const focus = (added.length ? added : lines).slice(0, 28);
+    focus.forEach(({ row }, i) => {
+      const vector = edge(i, focus.length, width * .65, height * .65, direction, false, false);
+      fly(row, "k-sc-row-arrive", vector, Math.min(180, 20 * i));
+    });
+    cleanup = setTimeout(clear_motion, 860);
+  }
+
+  function morph(before, after, direction, width, height, old_left) {
+    const { kept, origins, edited_out, edited_in } = match_lines(before, after);
+    const fragment = document.createDocumentFragment();
+    ghosts.style.top = viewport.scrollTop + "px";
+    ghosts.style.height = height + "px";
+    ghosts.style.transform = "translateX(" + -old_left + "px)";
+    let exits = 0;
+    before.forEach(({ row, index, text, y }, i) => {
+      if (kept.has(i) || !text || exits >= 36) return;
+      // Copy only the painted text. The stationary gutter, selectable source,
+      // line links and accessible tree continue to refer to the original file.
+      const old = row.querySelector(".k-sc-txt").cloneNode(true);
+      old.className = "";
+      old.style.top = y + "px";
+      old.style.setProperty("--depth", row.style.getPropertyValue("--depth"));
+      if (index < previous_start || index > previous_end) old.classList.add("is-context");
+      const vector = edge(i, before.length, width, height, direction, edited_out.has(i), true);
+      fly(old, "k-sc-ghost-out", vector, Math.min(72, 9 * exits++));
+      fragment.append(old);
+    });
+    ghosts.replaceChildren(fragment);
+
+    let entries = 0;
+    after.forEach(({ row, y, text }, i) => {
+      if (!text) return;
+      if (origins.has(i)) {
+        const delta = origins.get(i) - y;
+        if (Math.abs(delta) >= .5) fly(row, "k-sc-row-glide", [0, delta], 0);
+        return;
+      }
+      const vector = edge(i, after.length, width, height, direction, edited_in.has(i), false);
+      fly(row, "k-sc-row-enter", vector, 75 + Math.min(200, 22 * entries++));
+      if (origins.size || edited_in.size) row.classList.add("is-changed");
+    });
+    cleanup = setTimeout(clear_motion, 1200);
+  }
+
+  // start and end are inclusive indices in the original file. The measured
+  // coordinates reflect wrapping, comment visibility and the current font.
+  return function move_code(start, end, animate) {
+    const changed = start !== previous_start || end !== previous_end;
+    const play = animate && changed && previous_end >= 0 && !reduced_motion.matches && !!lens.animate;
+    const old_lens = lens.getBoundingClientRect();
+    const box = viewport.getBoundingClientRect();
+    const old_top = viewport.scrollTop;
+    const old_left = viewport.scrollLeft;
+    clear_motion();
+
+    const width = viewport.clientWidth, height = viewport.clientHeight;
+    const top = rows[start].offsetTop;
+    const size = rows[end].offsetTop + rows[end].offsetHeight - top;
+    const target = Math.max(0, Math.min(top - Math.max(32, height * .24), viewport.scrollHeight - height));
+    const direction = start === previous_start ? Math.sign(end - previous_end) : Math.sign(start - previous_start);
+    // Native smooth scrolling works for overlapping views. For disjoint views
+    // it would finish the entry animation before the new lines came on screen.
+    const far = play && Math.abs(target - old_top) >= height;
+    const before = far ? visible_rows(old_top, height) : null;
+    viewport.scrollTo({ top: target, left: 0, behavior: play && !far ? "smooth" : "instant" });
+    lens.style.transform = "translateY(" + top + "px)";
+    lens.style.height = size + "px";
+    if (play) {
+      const y = old_lens.top - box.top + (far ? viewport.scrollTop : old_top);
+      glide = lens.animate([
+        { transform: "translateY(" + y + "px)", height: old_lens.height + "px" },
+        { transform: lens.style.transform, height: lens.style.height },
+      ], { duration: 420, easing: "cubic-bezier(.22, 1, .36, 1)" });
+      const after = visible_rows(far ? viewport.scrollTop : target, height);
+      if (far) {
+        morph(before, after, direction, width, height, old_left);
+      } else {
+        arrive(after.filter(line => line.index >= start && line.index <= end), direction, width, height);
+      }
+    }
+    previous_start = start;
+    previous_end = end;
+  };
+}
+
 (() => {
   "use strict";
 
@@ -2478,7 +2768,7 @@ k test -v &amp;&amp; k build -O3 --lto --cpu=native -o build/llmk main.k
   const rows = all(".k-sc-row");
   const source = rows.map(row => $(".k-sc-txt", row).textContent);
   const viewport = $("#code-viewport");
-  const lens = $("#code-lens");
+  const move_code = create_code_motion(viewport, rows, source, reduced_motion);
   const stage = $(".stage");
   const reader = $(".reader");
   const chapters = $("#chapters");
@@ -2488,8 +2778,9 @@ k test -v &amp;&amp; k build -O3 --lto --cpu=native -o build/llmk main.k
   let active = -1;
   let first = 1;
   let last = 0;
+  let pending_focus;
 
-  function position_lens(scroll, animate) {
+  function position_lens(animate) {
     let begin = first - 1;
     let end = last - 1;
     while (begin < end && !rows[begin].offsetHeight) begin++;
@@ -2500,21 +2791,10 @@ k test -v &amp;&amp; k build -O3 --lto --cpu=native -o build/llmk main.k
       begin = first - 1;
       end = last - 1;
     }
-    const top = rows[begin].offsetTop;
-    const height = rows[end].offsetTop + rows[end].offsetHeight - top;
-    lens.style.transform = "translateY(" + top + "px)";
-    lens.style.height = height + "px";
-    if (!scroll) return;
-    const available = viewport.clientHeight;
-    const offset = height >= available * .78 ? 15 : (available - height) / 2;
-    viewport.scrollTo({
-      top: Math.max(0, top - offset),
-      left: 0,
-      behavior: animate && !reduced_motion.matches ? "smooth" : "instant",
-    });
+    move_code(begin, end, animate);
   }
 
-  function focus_lines(start, end, scroll = true, animate = true) {
+  function focus_lines(start, end, animate) {
     for (let i = first - 1; i < last; i++) rows[i].classList.remove("is-focus");
     first = start;
     last = end;
@@ -2522,12 +2802,13 @@ k test -v &amp;&amp; k build -O3 --lto --cpu=native -o build/llmk main.k
     const range = $("#stage-range");
     range.textContent = first === last ? "L" + first : "L" + first + "–" + last;
     range.href = "https://github.com/kense-labs/llm/blob/main/llm.k#L" + first + "-L" + last;
-    position_lens(scroll, animate);
+    position_lens(animate);
   }
 
-  function activate(index, selection = null, animate = true) {
+  function activate(index, selection = null, origin = "action") {
     const card = cards[index];
     if (!card) return;
+    clearTimeout(pending_focus);
     const old = $(".focus-chip[aria-pressed=true]");
     if (old) old.setAttribute("aria-pressed", "false");
     if (selection?.chip) selection.chip.setAttribute("aria-pressed", "true");
@@ -2550,19 +2831,18 @@ k test -v &amp;&amp; k build -O3 --lto --cpu=native -o build/llmk main.k
         }
       }
     }
-    focus_lines(selection?.first ?? first_line(card), selection?.last ?? last_line(card), true, animate);
-  }
-
-  function reader_offset() {
-    return parseFloat(getComputedStyle(stage).top) + (mobile.matches ? stage.offsetHeight + 8 : 4);
+    // Update the narrative immediately, but allow a fast flick to skip
+    // intermediate code transitions. Explicit selections always win.
+    const render = () => focus_lines(selection?.first ?? first_line(card), selection?.last ?? last_line(card), origin !== "initial");
+    if (origin === "scroll" && !reduced_motion.matches) pending_focus = setTimeout(render, 65);
+    else render();
   }
 
   function jump(index, selection = null, update_url = true) {
     const card = cards[index];
     if (!card) return;
     activate(index, selection);
-    const top = window.scrollY + card.getBoundingClientRect().top - reader_offset();
-    window.scrollTo({ top, behavior: "instant" });
+    card.scrollIntoView({ block: "start", behavior: "instant" });
     if (update_url) {
       const anchor = selection ? "L" + first + (last > first ? "-L" + last : "") : card.id;
       history.replaceState(null, "", "#" + anchor);
@@ -2611,37 +2891,46 @@ k test -v &amp;&amp; k build -O3 --lto --cpu=native -o build/llmk main.k
   };
   $("#btn-comments").onclick = event => {
     event.currentTarget.setAttribute("aria-pressed", !viewport.classList.toggle("hide-comments"));
-    position_lens(true, false);
+    position_lens(false);
   };
   $("#btn-wrap").onclick = event => {
     event.currentTarget.setAttribute("aria-pressed", viewport.classList.toggle("wrap"));
-    position_lens(true, false);
+    position_lens(false);
   };
 
-  // Choose the card at the reading line, including when scrolling up or skipping
-  // several chapters in one frame. Never scroll the document in this handler.
+  // K's reading line is at 34% of the visible area. On narrow screens the
+  // sticky code panel occupies the top of that area, above the narrative.
   let scheduled = false;
   function sync_reader() {
     scheduled = false;
     const region = reader.getBoundingClientRect();
     if (region.top >= innerHeight || region.bottom <= 0) return;
-    const offset = reader_offset();
-    const target = offset + Math.min(155, (innerHeight - offset) * .34);
-    let index = 0;
-    for (let i = 1; i < cards.length; i++) {
-      if (cards[i].getBoundingClientRect().top > target) break;
-      index = i;
+    const offset = mobile.matches ? parseFloat(getComputedStyle(stage).top) + stage.offsetHeight + 8 : 0;
+    const target = offset + (innerHeight - offset) * .34;
+    const edge = offset || 70;
+    let index = active;
+    let best = Infinity;
+    for (const [i, card] of cards.entries()) {
+      const { top, bottom } = card.getBoundingClientRect();
+      if (bottom < edge || top > innerHeight - 50) continue;
+      let distance = Math.abs((top + bottom) / 2 - target);
+      if (top <= target && target <= bottom) distance *= .2;
+      if (distance < best) {
+        best = distance;
+        index = i;
+      }
     }
-    if (index !== active) activate(index);
+    if (index !== active) activate(index, null, "scroll");
   }
   window.addEventListener("scroll", () => {
     if (!scheduled) requestAnimationFrame(sync_reader);
     scheduled = true;
   }, { passive: true });
-  const observer = new ResizeObserver(() => position_lens(true, false));
+  const observer = new ResizeObserver(() => position_lens(false));
   observer.observe(viewport);
   observer.observe($("#code-pre"));
-  activate(0, null, false);
+  reduced_motion.addEventListener("change", () => position_lens(false));
+  activate(0, null, "initial");
   if (location.hash) follow_hash();
   else sync_reader();
 
