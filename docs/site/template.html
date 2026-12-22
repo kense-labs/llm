@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light" data-accent="neutral">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>llm.k · 用 K 语言实现 GPT-2</title>
+  <meta name="description" content="跟随 {{COUNT}} 节中文导读，逐行阅读纯 K 实现的 GPT-2。查看手写梯度，估算训练内存，在 CPU 上训练一个小模型。">
+  <link rel="canonical" href="https://kense-labs.github.io/llm/">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,{{FAVICON}}">
+  <script>
+    // Match K's first paint. Keep preferences local to llm.k on the shared Pages origin.
+    const root = document.documentElement;
+    const color_scheme = matchMedia("(prefers-color-scheme: dark)");
+    function load_pref(key) {
+      try { return localStorage.getItem("llmk-" + key); } catch { return null; }
+    }
+    const theme = load_pref("theme");
+    root.dataset.theme = theme === "dark" || theme === "light" ? theme : color_scheme.matches ? "dark" : "light";
+    root.dataset.accent = load_pref("accent") || "neutral";
+  </script>
+  <style>
+{{CSS}}
+  </style>
+</head>
+<body id="top">
+  <a class="skip" href="#walkthrough">跳至源码导读</a>
+  <header class="topbar">
+    <div class="inner">
+      <a class="brand" href="#top" aria-label="llm.k 首页">{{MARK}}llm.k</a>
+      <nav class="actions" aria-label="网站导航">
+        <button class="chip" id="open-search" title="搜索章节、函数或行号 (⌘ / Ctrl K)" aria-label="搜索章节、函数或行号" aria-haspopup="dialog" aria-controls="search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+        </button>
+        <button class="chip" id="theme-toggle" aria-label="切换明暗主题" title="切换明暗主题">
+          <svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M5 5l1.4 1.4M17.6 17.6 19 19M2 12h2m16 0h2M5 19l1.4-1.4M17.6 6.4 19 5"/></svg>
+          <svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.5a9 9 0 1 1-9.5-9.47.5.5 0 0 1 .4.8 6 6 0 0 0 8.27 8.27.5.5 0 0 1 .83.4Z"/></svg>
+        </button>
+        <details id="palette">
+          <summary class="chip" aria-label="选择主题色" title="主题色">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18h.9a2.2 2.2 0 0 0 1.6-3.7 1.55 1.55 0 0 1 1.1-2.65h1.5A4 4 0 0 0 21 10.55C20.65 6.25 16.65 3 12 3Z"/><g fill="currentColor" stroke="none"><circle cx="7.6" cy="11" r="1.2"/><circle cx="10.7" cy="7.8" r="1.2"/><circle cx="15.1" cy="8.2" r="1.2"/></g></svg>
+          </summary>
+          <div class="menu">
+            <span>主题色</span>
+            <button data-accent="neutral">中性</button>
+            <button data-accent="blue">蓝色</button>
+            <button data-accent="violet">紫色</button>
+            <button data-accent="teal">青色</button>
+            <button data-accent="rose">玫瑰色</button>
+            <button data-accent="amber">琥珀色</button>
+            <label><input id="custom-color" type="color" value="#245bc4">自定义颜色</label>
+          </div>
+        </details>
+        <details>
+          <summary class="chip">目录 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+          <div class="menu">
+            <a href="#walkthrough">逐行导读</a>
+            <a href="#explorer">参数与内存</a>
+            <a href="#benchmarks">训练曲线</a>
+            <a href="#kaggle">运行示例</a>
+            <a class="external" href="https://kense-labs.github.io/klang/README.zh-CN.html">K 语言官网 ↗</a>
+          </div>
+        </details>
+        <a class="chip github" href="https://github.com/kense-labs/llm" aria-label="GitHub 仓库" title="GitHub">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.2c3.2-.4 6.5-1.6 6.5-7a5.4 5.4 0 0 0-1.5-3.8 5 5 0 0 0-.1-3.8s-1.2-.4-4 1.5a13.4 13.4 0 0 0-7 0C5.1-.2 3.1.2 3.1.2a5 5 0 0 0-.1 3.8A5.4 5.4 0 0 0 1.5 8c0 5.4 3.3 6.6 6.5 7a4.8 4.8 0 0 0-1 3.2v4M9 18c-4.5 1.5-4.5-2.1-6-2.5"/></svg>
+          <span>GitHub</span>
+        </a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="cover" aria-labelledby="headline">
+      <div class="hero-copy">
+        <h1 id="headline">
+          <span>用 K 实现 GPT-2 的</span>
+          <button type="button" id="reel" aria-label="前向传播，点击切换训练阶段" title="切换训练阶段">
+            <span class="aperture" aria-hidden="true">
+              <span class="ticket" data-slot="0">
+                <svg viewBox="0 0 24 24"><path d="M4 7h15m-4-4 4 4-4 4M4 17h15m-4-4 4 4-4 4"/></svg>前向传播
+              </span>
+              <span class="ticket" data-slot="1">
+                <svg viewBox="0 0 24 24"><path d="M20 7H5m4-4L5 7l4 4m11 6H5m4-4-4 4 4 4"/></svg>反向传播
+              </span>
+              <span class="ticket" data-slot="-1">
+                <svg viewBox="0 0 24 24"><path d="M4 7h4m4 0h8M4 17h8m4 0h4"/><circle cx="10" cy="7" r="2.5"/><circle cx="14" cy="17" r="2.5"/></svg>参数更新
+              </span>
+            </span>
+          </button>
+        </h1>
+        <p class="lead">输入 <code>R9608=</code>，模型如何学会写出 <code>8069</code>？跟着 {{COUNT}} 节中文导读，从词嵌入和因果注意力读到手写梯度，用 K 标准库在 CPU 上训练一个小型 GPT-2。</p>
+        <div class="hero-links">
+          <a class="button primary" href="#walkthrough">开始逐行导读 <span aria-hidden="true">→</span></a>
+          <a class="button" href="#kaggle">运行示例</a>
+        </div>
+      </div>
+      <div class="cmd-dock" role="region" aria-label="快速开始">
+        <div class="cmd-tabs" role="group" aria-label="选择命令">{{TABS}}</div>
+        <div class="cmd-bar">
+          <span aria-hidden="true">$</span>
+          <code id="hero-cmd" tabindex="0">{{COMMAND}}</code>
+          <button class="mini" data-copy="hero-cmd">复制</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="walkthrough" class="bounds section" aria-labelledby="guide-title">
+      <div class="section-head">
+        <div>
+          <h2 id="guide-title">逐行读懂 llm.k</h2>
+          <p>滚动讲解，源码会跟着定位。选中代码行可以回到对应的讲解。</p>
+        </div>
+        <a class="more" href="https://github.com/kense-labs/llm/blob/main/llm.k">在 GitHub 阅读 {{LINES}} 行源码 ↗</a>
+      </div>
+      <div class="reader">
+        <div class="steps">{{CARDS}}</div>
+        <div class="stage">
+          <div class="stage-nav">
+            <select id="chapters" aria-label="选择章节">{{OPTIONS}}</select>
+            <div class="arrows">
+              <button id="prev" class="chip" aria-label="上一节" title="上一节 (K)">←</button>
+              <button id="next" class="chip" aria-label="下一节" title="下一节 (J)">→</button>
+            </div>
+          </div>
+          <div class="code-panel">
+            <div class="progress"><i id="progress-fill"></i></div>
+            <div class="code-bar">
+              <span class="filename">llm.k</span>
+              <a id="stage-range" href="https://github.com/kense-labs/llm/blob/main/llm.k" target="_blank" rel="noreferrer" title="在 GitHub 查看选中行"></a>
+              <div class="code-tools">
+                <button id="btn-focus-mode" aria-pressed="true" title="突出显示选中范围">聚焦</button>
+                <button id="btn-comments" aria-pressed="true" title="显示中文注释">注释</button>
+                <button id="btn-wrap" aria-pressed="true" title="长行自动换行">换行</button>
+                <button id="btn-copy" title="复制选中的源码">复制本段</button>
+              </div>
+            </div>
+            <div class="pipeline" role="group" aria-label="跳转至训练阶段">{{PIPELINE}}</div>
+            <div class="viewport has-focus wrap" id="code-viewport" tabindex="0" role="region" aria-label="llm.k 源码">
+              <pre id="code-pre"><span id="code-lens"></span><code id="code-lines">{{CODE}}</code></pre>
+            </div>
+            <div class="code-foot">
+              <span><kbd>J</kbd> <kbd>K</kbd> 切换章节</span>
+              <button id="find-code">搜索源码 <kbd>⌘ / Ctrl K</kbd></button>
+              <span id="stage-counter" aria-live="polite"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="explorer" class="bounds section" aria-labelledby="calc-title">
+      <div class="section-head">
+        <div><h2 id="calc-title">参数与训练内存</h2>
+          <p>调整模型维度，查看六个 <code>f32</code> 缓冲区占用的空间。这里将最大上下文长度设为 T。</p>
+        </div>
+        <a class="more" href="#step-offsets">查看偏移计算 →</a>
+      </div>
+      <div class="presets" role="group" aria-label="模型预设">
+        <button class="preset-btn" data-preset="digits" aria-pressed="true">四位数字</button>
+        <button class="preset-btn" data-preset="text" aria-pressed="false">字节文本</button>
+        <button class="preset-btn" data-preset="nano" aria-pressed="false">四层小模型</button>
+        <button class="preset-btn" data-preset="gpt2" aria-pressed="false">GPT-2 124M</button>
+      </div>
+      <div class="calculator">
+        <div class="sliders">
+          <label>层数 <code>L</code><input id="sl-l" type="range" min="1" max="24" value="2"><output for="sl-l"></output></label>
+          <label>通道数 <code>C</code><input id="sl-c" type="range" min="16" max="1024" step="16" value="32"><output for="sl-c"></output></label>
+          <label>注意力头 <code>H</code><input id="sl-h" type="range" min="1" max="16" value="4"><output for="sl-h"></output></label>
+          <label>序列长度 <code>T</code><input id="sl-t" type="range" min="1" max="1024" value="10"><output for="sl-t"></output></label>
+          <label>批大小 <code>B</code><input id="sl-b" type="range" min="1" max="64" value="16"><output for="sl-b"></output></label>
+          <label>词表大小 <code>V</code><input id="sl-v" type="range" min="2" max="50257" value="14"><output for="sl-v"></output></label>
+          <p id="head-width"></p>
+        </div>
+        <div class="totals">
+          <div class="figures" aria-live="polite">
+            <div>参数总量<strong id="calc-params"></strong></div>
+            <div>训练缓冲区<strong id="calc-total"></strong></div>
+          </div>
+          <div id="param-bar" aria-hidden="true"></div>
+          <div id="param-legend"></div>
+          <dl>
+            <div><dt>权重、梯度与 AdamW 动量</dt><dd id="calc-pmem"></dd></div>
+            <div><dt>激活与激活梯度</dt><dd id="calc-amem"></dd></div>
+            <div><dt>注意力矩阵占激活的比例</dt><dd id="calc-attpct"></dd></div>
+          </dl>
+          <small>按实际元素数估算，不含运行时、临时变量和分配器开销。</small>
+        </div>
+      </div>
+    </section>
+
+    <section id="benchmarks" class="bounds section" aria-labelledby="bench-title">
+      <div class="section-head">
+        <div><h2 id="bench-title">400 步训练记录</h2>
+          <p>用随机种子 42 在 CPU 上训练。曲线记录第 1 步和之后每 20 步的批次损失，拖动滑块可以读数。</p>
+        </div>
+        <a class="more" href="https://github.com/kense-labs/llm/blob/main/docs/site/loss.csv">查看原始数据 ↗</a>
+      </div>
+      <div class="charts">{{CHARTS}}</div>
+    </section>
+
+    <section id="kaggle" class="bounds section" aria-labelledby="run-title">
+      <div class="section-head">
+        <div><h2 id="run-title">在本地或 Kaggle 运行</h2>
+          <p>在 macOS 或 Linux 终端运行以下命令。使用 Kaggle 时，开启网络并把命令粘贴到同一个 Notebook 单元格中。</p>
+        </div>
+        <a class="more" href="https://kense-labs.github.io/klang/docs/zh/quickstart.html">K 语言快速上手 ↗</a>
+      </div>
+      <div class="run-panel">
+        <div class="cmd-tabs">
+          <button class="cmd-tab" data-mode="shell" aria-pressed="true">macOS / Linux</button>
+          <button class="cmd-tab" data-mode="notebook" aria-pressed="false">Kaggle Notebook</button>
+          <button class="mini" data-copy="run-command">复制命令</button>
+        </div>
+        <pre tabindex="0"><code id="run-command">{{RUN}}</code></pre>
+      </div>
+      <p class="note">数字任务使用随机生成的样本。文本训练默认读取内置英文语料，也可以添加 <code>--text 文件路径</code> 换成自己的文本。</p>
+    </section>
+  </main>
+
+  <footer class="bounds">
+    <span>llm.k · Kense Labs · Apache-2.0</span>
+    <a href="https://kense-labs.github.io/klang/README.zh-CN.html">K 语言官网 ↗</a>
+    <a href="#top">回到顶部 ↑</a>
+  </footer>
+
+  <dialog id="search" aria-label="搜索导读和源码">
+    <div class="search-bar">
+      <input id="query" type="search" autocomplete="off" placeholder="搜索章节、函数或行号，如 L480" aria-label="搜索章节、函数或行号">
+      <button id="close-search" class="mini" aria-label="关闭搜索">Esc</button>
+    </div>
+    <div id="results"></div>
+  </dialog>
+  <div id="notice" role="status" aria-live="polite"></div>
+  <script>
+{{JS}}
+  </script>
+</body>
+</html>

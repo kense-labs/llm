@@ -10,15 +10,15 @@ fn abs_f64(x: f64) -> f64 {
 }
 
 fn check_grad_slice(
-    model: llm::Model&,
+    model:    llm::Model&,
     an_grads: const f32[:],
-    inputs: const i32[:],
-    targets: const i32[:],
-    b: i64, t: i64,
-    start: i64, len: i64,
-    label: const u8[:]
+    inputs:   const i32[:],
+    targets:  const i32[:],
+    b:        i64, t: i64,
+    start:    i64, len: i64,
+    label:    const u8[:],
 ) {
-    let eps: f32 = 1e-3;
+    let eps:  f32 = 1e-3;
     let step: i64 = if len > 6 { len / 6 } else { 1 };
     var idx = start;
     let end = start + len;
@@ -71,10 +71,10 @@ fn test_finite_difference_all_tensors() {
     for i in m.po.ln2w..m.po.fcw { m.params[i] -= 0.09; }
     for i in m.po.lnfw..m.po.total { m.params[i] += 0.07; }
 
-    let b: i64 = 2;
-    let t: i64 = 5;
-    let inputs: i32[10] = [1, 4, 2, 7, 3,  0, 5, 9, 2, 6];
-    let targets: i32[10] = [4, 2, 7, -1, 8,  5, 9, 2, 6, 1];
+    let b:       i64     = 2;
+    let t:       i64     = 5;
+    let inputs:  i32[10] = [1, 4, 2, 7, 3, 0, 5, 9, 2, 6];
+    let targets: i32[10] = [4, 2, 7, -1, 8, 5, 9, 2, 6, 1];
 
     llm::model_zero_grad(m);
     let loss = llm::model_forward(m, inputs[..], targets[..], b, t);
@@ -138,8 +138,8 @@ fn test_grad_accumulation_matches_full_batch() {
     var m = llm::Model { .. };
     assert(llm::model_init(m, cfg, 99));
 
-    let inp: i32[8] = [1, 2, 3, 4,  5, 6, 7, 8];
-    let tgt: i32[8] = [2, 3, 4, 5,  6, 7, 8, 9];
+    let inp: i32[8] = [1, 2, 3, 4, 5, 6, 7, 8];
+    let tgt: i32[8] = [2, 3, 4, 5, 6, 7, 8, 9];
 
     llm::model_zero_grad(m);
     let full_loss = llm::model_forward(m, inp[..], tgt[..], 2, 4);
@@ -166,8 +166,8 @@ fn test_overfit_and_checkpoint_roundtrip() {
     var m = llm::Model { .. };
     assert(llm::model_init(m, cfg, 2026));
 
-    let inp: i32[12] = [1, 2, 3, 4, 5, 6,  6, 5, 4, 3, 2, 1];
-    let tgt: i32[12] = [2, 3, 4, 5, 6, 7,  5, 4, 3, 2, 1, 0];
+    let inp: i32[12] = [1, 2, 3, 4, 5, 6, 6, 5, 4, 3, 2, 1];
+    let tgt: i32[12] = [2, 3, 4, 5, 6, 7, 5, 4, 3, 2, 1, 0];
 
     let init_loss = llm::model_forward(m, inp[..], tgt[..], 2, 6);
     var last_loss = init_loss;
@@ -195,4 +195,79 @@ fn test_overfit_and_checkpoint_roundtrip() {
     for i in 12 * cfg.vocab_size {
         assert(loaded.acts[loaded.ao.logits + i] == m.acts[m.ao.logits + i]);
     }
+}
+
+// 只计算偏移，不为 124M 参数的预设分配数 GB 内存。
+fn check_layout(
+    cfg: const llm::Config&, batch: i64, params: i64, activations: i64,
+) {
+    assert(llm::config_valid(cfg));
+    let po = llm::compute_param_offsets(cfg);
+    let ao = llm::compute_act_offsets(cfg, batch, cfg.max_t);
+    assert(po.total == params);
+    assert(ao.total == activations);
+    assert(ao.att - ao.preatt == cfg.num_layers * batch * cfg.num_heads * cfg.max_t * cfg.max_t);
+}
+
+fn test_walkthrough_presets() {
+    let digits = llm::Config { max_t: 10, vocab_size: 14, num_layers: 2, num_heads: 4, channels: 32 };
+    let text = llm::Config { max_t: 64, vocab_size: 256, num_layers: 2, num_heads: 4, channels: 32 };
+    let nano = llm::Config { max_t: 32, vocab_size: 16, num_layers: 4, num_heads: 4, channels: 48 };
+    let gpt_two = llm::Config { max_t: 1024, vocab_size: 50257, num_layers: 12, num_heads: 12, channels: 768 };
+    check_layout(digits, 16, 26240, 226400);
+    check_layout(text, 8, 35712, 1414656);
+    check_layout(nano, 16, 115488, 2369024);
+    check_layout(gpt_two, 1, 124439808, 576410624);
+}
+
+fn test_masked_batch_keeps_accumulated_gradients() {
+    let cfg = llm::Config { max_t: 3, vocab_size: 8, num_layers: 1, num_heads: 2, channels: 4 };
+    var model = llm::Model { .. };
+    assert(llm::model_init(model, cfg, 7));
+    let inputs: i32[3] = [1, 2, 3];
+    let labels: i32[3] = [2, 3, 4];
+    let masked: i32[3] = [-1, -1, -1];
+
+    let _ = llm::model_forward(model, inputs[..], labels[..], 1, 3);
+    llm::model_backward(model, inputs[..], labels[..], 1, 3);
+    var previous: f32[>..] = [];
+    previous.append(model.grads[..]);
+
+    assert(llm::model_forward(model, inputs[..], masked[..], 1, 3) == 0.0);
+    llm::model_backward(model, inputs[..], masked[..], 1, 3);
+    for i in model.grads_acts.len { assert(model.grads_acts[i] == 0.0); }
+    for i in previous.len { assert(model.grads[i] == previous[i]); }
+}
+
+fn test_clip_gradients_and_reinitialize() {
+    let cfg = llm::Config { max_t: 4, vocab_size: 8, num_layers: 1, num_heads: 2, channels: 4 };
+    var model = llm::Model { .. };
+    assert(llm::model_init(model, cfg, 9));
+    let initial = model.params[0];
+    model.grads[0] = 3.0;
+    model.grads[1] = 4.0;
+    assert(llm::model_clip_grad_norm(model, 2.5) == 5.0);
+    assert(model.grads[0] == 1.5 && model.grads[1] == 2.0);
+    llm::model_update_adamw(model, 0.01, 0.9, 0.999, 1e-8, 0.01, 1);
+    assert(model.params[0] != initial);
+    assert(llm::model_init(model, cfg, 9));
+    assert(model.params[0] == initial);
+    for i in model.po.total {
+        assert(model.grads[i] == 0.0 && model.m[i] == 0.0 && model.v[i] == 0.0);
+    }
+}
+
+fn test_truncated_checkpoint_preserves_model() {
+    let path = "llmk_test_truncated.bin";
+    let cfg = llm::Config { max_t: 4, vocab_size: 8, num_layers: 1, num_heads: 2, channels: 4 };
+    var model = llm::Model { .. };
+    assert(llm::model_init(model, cfg, 7));
+    assert(llm::model_save(model, path));
+    var raw: u8[>..] = [];
+    assert(os::read_file(path, raw));
+    assert(os::write_file_atomic(path, raw[..raw.len - 1]));
+    model.params[0] = 42.0;
+    assert(!llm::model_load(model, path));
+    assert(model.params[0] == 42.0);
+    let _ = os::delete_file(path);
 }

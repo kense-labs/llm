@@ -1,23 +1,11 @@
-// ============================================================================
-// llm.k — 纯 K 语言 GPT-2 预训练引擎（忠实复现 karpathy/llm.c `train_gpt2.c`）
-// ============================================================================
-// 设计目标：零第三方依赖、无自动微分黑盒、全平坦连续内存布局，让你逐行看清
-// 现代大语言模型预训练从 Embedding、Attention、前向/手写反向传播到 AdamW 的全流程。
+// llm.k · 用 K 实现 GPT-2 的前向传播、反向传播和训练。
 //
-// 核心模块一览：
-//   1. 模型配置与平坦内存偏移表（Config / ParamOffsets / ActOffsets / Model）
-//   2. GPT-2 风格高斯参数初始化（含残差投影 1/sqrt(2L) 缩放）
-//   3. 全部 Transformer 算子的前向（Forward）与手写解析反向传播（Backward）：
-//      - Token + Position 词嵌入（wte + wpe）
-//      - Pre-LayerNorm（前归一化，f64 规约保精度）
-//      - 线性层矩阵乘（MatMul，缓存友好访存顺序）
-//      - 因果多头自注意力（Causal Multi-Head Attention，O(T^2) Softmax 反传）
-//      - GELU 激活（tanh 近似 + 1 - tanh^2 防溢出求导）
-//      - 残差连接（Residual，反向全量 `+=` 累加防覆盖）
-//      - 权重共享输出头（Weight-Tied LM Head）+ Softmax + Cross-Entropy（支持 ignore_index = -1）
-//   4. 完整前向/反向计算图串联（model_forward / model_backward）
-//   5. 全局 L2 梯度裁剪、选择性 Weight Decay 的 AdamW、Warmup+Cosine 学习率调度
-//   6. 贪婪/温度采样生成与小端二进制 Checkpoint 持久化
+// 在 main.k 中，从 model_zero_grad 开始一个训练步。
+// model_forward 缓存中间结果，model_backward 累加梯度，
+// model_update_adamw 根据裁剪后的梯度更新权重。
+//
+// 张量按行连续存储，布局参考 karpathy/llm.c 的 train_gpt2.c。
+// B 表示批大小，T 表示序列长度，C 表示通道数，V 表示词表大小。
 
 namespace llm;
 
@@ -28,7 +16,7 @@ import binary;
 import os;
 
 // 二进制 Checkpoint 文件魔数（小端 ASCII "LLMK"）与版本号
-const CKPT_MAGIC: u32 = 0x4B4D4C4C;
+const CKPT_MAGIC:   u32 = 0x4B4D4C4C;
 const CKPT_VERSION: u32 = 1;
 
 // LayerNorm 方差防除零常数 epsilon，与 GPT-2 / PyTorch 默认值一致
@@ -38,9 +26,7 @@ const LN_EPS: f64 = 1e-5;
 const GELU_SCALE: f64 = 0.7978845608028654; // sqrt(2 / pi)
 const GELU_COEFF: f64 = 0.044715;
 
-// ============================================================================
-// 1. 模型超参数与平坦内存偏移表
-// ============================================================================
+// 1. 模型配置和连续内存布局
 
 // GPT-2 架构超参数：决定全部权重矩阵与中间激活的尺寸
 struct Config {
@@ -51,9 +37,8 @@ struct Config {
     channels:   i64 = 64,   // 隐藏层维度 C（每个头的维度 hs = C / nh）
 }
 
-// 参数缓冲区偏移表：把 16 组权重连续打包进同一个 `params: f32[>..]` 数组中。
-// 同样的偏移表也复用于 `grads`（梯度）、`m`（一阶矩）和 `v`（二阶矩），
-// 训练时一次连续分配、零碎片、便于梯度裁剪与 Checkpoint 序列化。
+// 16 组参数依次写入 params。梯度 grads 和 AdamW 的一阶矩 m、二阶矩 v
+// 沿用同一组偏移，下标相同的四个元素对应同一个参数。
 struct ParamOffsets {
     wte:      i64 = 0, // Token Embedding 矩阵        [V, C]（与 LM Head 共享权重）
     wpe:      i64 = 0, // Position Embedding 矩阵     [max_T, C]
@@ -119,7 +104,7 @@ root struct Model {
     grads_acts: f32[>..]     = [],  // 反向激活梯度缓冲（每次反传前清零）
 }
 
-// 校验模型超参数合法性：所有维度必须为正，且 channels 必须能被 num_heads 整除
+// 模型的各个维度必须为正，每个注意力头分到相同数量的通道。
 fn config_valid(cfg: const Config&) -> bool {
     return cfg.max_t > 0
         && cfg.vocab_size > 0
@@ -129,7 +114,14 @@ fn config_valid(cfg: const Config&) -> bool {
         && (cfg.channels % cfg.num_heads) == 0;
 }
 
-// 按顺序紧凑排布 16 组权重张量，计算各自的起始偏移和总参数量
+// 每个张量占用 [start, cursor) 这段空间，偏移以 f32 元素为单位。
+fn reserve_span(cursor: i64&, count: i64) -> i64 {
+    let start = cursor;
+    cursor += count;
+    return start;
+}
+
+// 参数的排列顺序也决定了检查点中的存储顺序。
 fn compute_param_offsets(cfg: const Config&) -> ParamOffsets {
     let v = cfg.vocab_size;
     let c = cfg.channels;
@@ -138,22 +130,24 @@ fn compute_param_offsets(cfg: const Config&) -> ParamOffsets {
     var po = ParamOffsets { .. };
     var off: i64 = 0;
 
-    po.wte = off;      off += v * c;
-    po.wpe = off;      off += max_t * c;
-    po.ln1w = off;     off += l * c;
-    po.ln1b = off;     off += l * c;
-    po.qkvw = off;     off += l * 3 * c * c;
-    po.qkvb = off;     off += l * 3 * c;
-    po.attprojw = off; off += l * c * c;
-    po.attprojb = off; off += l * c;
-    po.ln2w = off;     off += l * c;
-    po.ln2b = off;     off += l * c;
-    po.fcw = off;      off += l * 4 * c * c;
-    po.fcb = off;      off += l * 4 * c;
-    po.fcprojw = off;  off += l * c * 4 * c;
-    po.fcprojb = off;  off += l * c;
-    po.lnfw = off;     off += c;
-    po.lnfb = off;     off += c;
+    po.wte = reserve_span(off, v * c);
+    po.wpe = reserve_span(off, max_t * c);
+
+    po.ln1w = reserve_span(off, l * c);
+    po.ln1b = reserve_span(off, l * c);
+    po.qkvw = reserve_span(off, l * 3 * c * c);
+    po.qkvb = reserve_span(off, l * 3 * c);
+    po.attprojw = reserve_span(off, l * c * c);
+    po.attprojb = reserve_span(off, l * c);
+    po.ln2w = reserve_span(off, l * c);
+    po.ln2b = reserve_span(off, l * c);
+    po.fcw = reserve_span(off, l * 4 * c * c);
+    po.fcb = reserve_span(off, l * 4 * c);
+    po.fcprojw = reserve_span(off, l * c * 4 * c);
+    po.fcprojb = reserve_span(off, l * c);
+
+    po.lnfw = reserve_span(off, c);
+    po.lnfb = reserve_span(off, c);
     po.total = off;
     return po;
 }
@@ -165,41 +159,50 @@ fn compute_act_offsets(cfg: const Config&, b: i64, t: i64) -> ActOffsets {
     let l = cfg.num_layers;
     let nh = cfg.num_heads;
     let bt = b * t; // 将 (B, T) 展平为行维度，方便逐 token 并行和矩阵乘
+    let layer_rows = l * bt;
+    let hidden = layer_rows * c;
+    let scores = layer_rows * nh * t;
     var ao = ActOffsets { .. };
     var off: i64 = 0;
 
-    ao.encoded = off;   off += bt * c;
-    ao.ln1 = off;       off += l * bt * c;
-    ao.ln1_mean = off;  off += l * bt;
-    ao.ln1_rstd = off;  off += l * bt;
-    ao.qkv = off;       off += l * bt * 3 * c;
-    ao.atty = off;      off += l * bt * c;
-    ao.preatt = off;    off += l * b * nh * t * t;
-    ao.att = off;       off += l * b * nh * t * t;
-    ao.attproj = off;   off += l * bt * c;
-    ao.residual2 = off; off += l * bt * c;
-    ao.ln2 = off;       off += l * bt * c;
-    ao.ln2_mean = off;  off += l * bt;
-    ao.ln2_rstd = off;  off += l * bt;
-    ao.fch = off;       off += l * bt * 4 * c;
-    ao.fch_gelu = off;  off += l * bt * 4 * c;
-    ao.fcproj = off;    off += l * bt * c;
-    ao.residual3 = off; off += l * bt * c;
-    ao.lnf = off;       off += bt * c;
-    ao.lnf_mean = off;  off += bt;
-    ao.lnf_rstd = off;  off += bt;
-    ao.logits = off;    off += bt * v;
-    ao.probs = off;     off += bt * v;
-    ao.losses = off;    off += bt;
+    ao.encoded = reserve_span(off, bt * c);
+
+    ao.ln1 = reserve_span(off, hidden);
+    ao.ln1_mean = reserve_span(off, layer_rows);
+    ao.ln1_rstd = reserve_span(off, layer_rows);
+    ao.qkv = reserve_span(off, 3 * hidden);
+    ao.atty = reserve_span(off, hidden);
+    ao.preatt = reserve_span(off, scores);
+    ao.att = reserve_span(off, scores);
+    ao.attproj = reserve_span(off, hidden);
+    ao.residual2 = reserve_span(off, hidden);
+    ao.ln2 = reserve_span(off, hidden);
+    ao.ln2_mean = reserve_span(off, layer_rows);
+    ao.ln2_rstd = reserve_span(off, layer_rows);
+    ao.fch = reserve_span(off, 4 * hidden);
+    ao.fch_gelu = reserve_span(off, 4 * hidden);
+    ao.fcproj = reserve_span(off, hidden);
+    ao.residual3 = reserve_span(off, hidden);
+
+    ao.lnf = reserve_span(off, bt * c);
+    ao.lnf_mean = reserve_span(off, bt);
+    ao.lnf_rstd = reserve_span(off, bt);
+    ao.logits = reserve_span(off, bt * v);
+    ao.probs = reserve_span(off, bt * v);
+    ao.losses = reserve_span(off, bt);
     ao.total = off;
     return ao;
 }
 
-// ============================================================================
 // 2. 参数初始化与缓冲区管理
-// ============================================================================
 
-fn zero_f32(buf: f32[:]) {
+// 重新初始化时，即使长度不变也必须清除上一次训练的权重和动量。
+fn reset_buffer(buf: f32[>..]&, count: i64) {
+    buf.clear();
+    buf.resize(count, 0.0);
+}
+
+checkfree fn zero_f32(buf: f32[:]) {
     for i in buf.len { buf[i] = 0.0; }
 }
 
@@ -224,38 +227,33 @@ fn model_init(model: Model&, cfg: Config, seed: u64) -> bool {
     model.mean_loss = 0.0;
 
     let n = model.po.total;
-    model.params.resize(0);
-    model.params.resize(n, 0.0);
-    model.grads.resize(0);
-    model.grads.resize(n, 0.0);
-    model.m.resize(0);
-    model.m.resize(n, 0.0);
-    model.v.resize(0);
-    model.v.resize(n, 0.0);
-    model.acts.resize(0);
-    model.grads_acts.resize(0);
+    reset_buffer(model.params, n);
+    reset_buffer(model.grads, n);
+    reset_buffer(model.m, n);
+    reset_buffer(model.v, n);
+    model.acts.clear();
+    model.grads_acts.clear();
 
     var rng = rand::from_seed(seed);
     let c = cfg.channels;
     let l = cfg.num_layers;
-    let v = cfg.vocab_size;
-    let max_t = cfg.max_t;
+    let po = model.po;
     let base_std = 0.02;
     // 每层有 2 次残差汇入（Attention 输出 + MLP 输出），共 2L 次累加
-    let resid_std = 0.02 / sqrt((2 * l) as f64);
+    let resid_std = base_std / sqrt((2 * l) as f64);
 
-    fill_normal(model.params[model.po.wte..model.po.wte + v * c], rng, base_std);
-    fill_normal(model.params[model.po.wpe..model.po.wpe + max_t * c], rng, base_std);
+    fill_normal(model.params[po.wte..po.wpe], rng, base_std);
+    fill_normal(model.params[po.wpe..po.ln1w], rng, base_std);
 
     // LayerNorm 初始为恒等缩放（gamma = 1, beta = 0）
-    for i in l * c { model.params[model.po.ln1w + i] = 1.0; }
-    for i in l * c { model.params[model.po.ln2w + i] = 1.0; }
-    for i in c { model.params[model.po.lnfw + i] = 1.0; }
+    for i in l * c { model.params[po.ln1w + i] = 1.0; }
+    for i in l * c { model.params[po.ln2w + i] = 1.0; }
+    for i in c { model.params[po.lnfw + i] = 1.0; }
 
-    fill_normal(model.params[model.po.qkvw..model.po.qkvw + l * 3 * c * c], rng, base_std);
-    fill_normal(model.params[model.po.attprojw..model.po.attprojw + l * c * c], rng, resid_std);
-    fill_normal(model.params[model.po.fcw..model.po.fcw + l * 4 * c * c], rng, base_std);
-    fill_normal(model.params[model.po.fcprojw..model.po.fcprojw + l * c * 4 * c], rng, resid_std);
+    fill_normal(model.params[po.qkvw..po.qkvb], rng, base_std);
+    fill_normal(model.params[po.attprojw..po.attprojb], rng, resid_std);
+    fill_normal(model.params[po.fcw..po.fcb], rng, base_std);
+    fill_normal(model.params[po.fcprojw..po.fcprojb], rng, resid_std);
     return true;
 }
 
@@ -267,10 +265,8 @@ fn ensure_acts(model: Model&, b: i64, t: i64) {
     model.batch_size = b;
     model.seq_len = t;
     model.ao = compute_act_offsets(model.cfg, b, t);
-    model.acts.resize(0);
-    model.acts.resize(model.ao.total, 0.0);
-    model.grads_acts.resize(0);
-    model.grads_acts.resize(model.ao.total, 0.0);
+    reset_buffer(model.acts, model.ao.total);
+    reset_buffer(model.grads_acts, model.ao.total);
 }
 
 // 在每个优化步（第一个 micro-batch 之前）清零参数梯度
@@ -278,13 +274,9 @@ fn model_zero_grad(model: Model&) {
     zero_f32(model.grads[..]);
 }
 
-// ============================================================================
 // 3. 基础算子前向与解析反向传播
-//    核心约定：
-//      - 所有 Forward 算子覆写（`=`）输出缓冲；
-//      - 所有 Backward 算子一律累加（`+=`）到输入梯度与参数梯度！
-//        这样残差分支汇合、权重共享（wte）和多 micro-batch 梯度累积都绝不会互相覆盖。
-// ============================================================================
+// 前向写入输出，反向用 += 累加各条路径的贡献。
+// 残差分支和共享词嵌入都依赖这一约定。
 
 // [算子 1] 词嵌入 + 位置编码前向：out[b, t, :] = wte[inp[b, t], :] + wpe[t, :]
 fn encoder_forward(
@@ -292,7 +284,7 @@ fn encoder_forward(
     inp: const i32[:],
     wte: const f32[:],
     wpe: const f32[:],
-    b: i64, t: i64, c: i64
+    b:   i64, t: i64, c: i64,
 ) {
     for bi in b {
         for ti in t {
@@ -313,8 +305,8 @@ fn encoder_backward(
     dwte: f32[:],
     dwpe: f32[:],
     dout: const f32[:],
-    inp: const i32[:],
-    b: i64, t: i64, c: i64
+    inp:  const i32[:],
+    b:    i64, t: i64, c: i64,
 ) {
     for bi in b {
         for ti in t {
@@ -338,7 +330,7 @@ fn encoder_backward(
 fn layernorm_forward(
     out: f32[:], mean: f32[:], rstd: f32[:],
     inp: const f32[:], weight: const f32[:], bias: const f32[:],
-    bt: i64, c: i64
+    bt:  i64, c: i64,
 ) {
     let inv_c = 1.0 / (c as f64);
     for row in bt {
@@ -375,7 +367,7 @@ fn layernorm_backward(
     dinp: f32[:], dweight: f32[:], dbias: f32[:],
     dout: const f32[:], inp: const f32[:], weight: const f32[:],
     mean: const f32[:], rstd: const f32[:],
-    bt: i64, c: i64
+    bt:   i64, c: i64,
 ) {
     let inv_c = 1.0 / (c as f64);
     for row in bt {
@@ -384,7 +376,7 @@ fn layernorm_backward(
         let s = rstd[row] as f64;
 
         // Pass 1：先规约出 mean(d) 与 mean(d * x_hat) 两个标量
-        var dnorm_mean: f64 = 0.0;
+        var dnorm_mean:      f64 = 0.0;
         var dnorm_norm_mean: f64 = 0.0;
         for i in c {
             let norm = (inp[off + i] - m) * s;
@@ -412,11 +404,11 @@ fn layernorm_backward(
 // 权重按 [OC, C] 行主序存放（与 PyTorch `nn.Linear` 和 `llm.c` 一致），
 // 内层循环 `i in c` 同时顺序读取 inp[row, :] 与 weight[o, :]，对 CPU 缓存和自动向量化非常友好。
 fn matmul_forward(
-    out: f32[:],
-    inp: const f32[:],
+    out:    f32[:],
+    inp:    const f32[:],
     weight: const f32[:],
-    bias: const f32[:],
-    bt: i64, c: i64, oc: i64
+    bias:   const f32[:],
+    bt:     i64, c: i64, oc: i64,
 ) {
     let has_bias = bias.len > 0;
     for row in bt {
@@ -441,7 +433,7 @@ fn matmul_forward(
 fn matmul_backward(
     dinp: f32[:], dweight: f32[:], dbias: f32[:],
     dout: const f32[:], inp: const f32[:], weight: const f32[:],
-    bt: i64, c: i64, oc: i64
+    bt:   i64, c: i64, oc: i64,
 ) {
     // 1) 对输入求导：dinp[row, :] += dout[row, o] * weight[o, :]
     for row in bt {
@@ -479,7 +471,7 @@ fn matmul_backward(
 fn attention_forward(
     out: f32[:], preatt: f32[:], att: f32[:],
     qkv: const f32[:],
-    b: i64, t: i64, c: i64, nh: i64
+    b:   i64, t: i64, c: i64, nh: i64,
 ) {
     let c3 = 3 * c;
     let hs = c / nh;
@@ -535,12 +527,12 @@ fn attention_forward(
 
 // [算子 4 反传] 因果多头自注意力反向传播：
 //   按 Pass 3 -> Pass 2 -> Pass 1 逆序求导。
-//   亮点优化：Softmax 反传利用恒等式 dpreatt[t2] = att[t2] * (datt[t2] - sum(att * datt))，
-//   将单个查询 token 的复杂度从朴素双重循环的 O(T^2) 降为 O(T)，整体保持 O(T^2)！
+//   先计算 dot = sum(att * datt)，再逐项求 att * (datt - dot)。
+//   每个查询只需线性扫描，省去显式构造雅可比矩阵的开销。
 fn attention_backward(
     dqkv: f32[:], dpreatt: f32[:], datt: f32[:],
     dout: const f32[:], qkv: const f32[:], att: const f32[:],
-    b: i64, t: i64, c: i64, nh: i64
+    b:    i64, t: i64, c: i64, nh: i64,
 ) {
     let c3 = 3 * c;
     let hs = c / nh;
@@ -588,7 +580,8 @@ fn attention_backward(
 }
 
 // [算子 5] GELU 前向（GPT-2 tanh 近似）：平滑版的 ReLU，负区间保留微弱梯度
-fn gelu_forward(out: f32[:], inp: const f32[:]) {
+checkfree fn gelu_forward(out: f32[:], inp: const f32[:]) {
+    assert(out.len >= inp.len);
     for i in inp.len {
         let x = inp[i] as f64;
         let cube = GELU_COEFF * x * x * x;
@@ -598,8 +591,10 @@ fn gelu_forward(out: f32[:], inp: const f32[:]) {
 }
 
 // [算子 5 反传] GELU 解析求导：
-//   用 `sech^2(u) = 1 - tanh(u)^2` 替代 `1 / cosh(u)^2`，即使 |x| 很大也绝不会出现 cosh 溢出 NaN。
-fn gelu_backward(dinp: f32[:], inp: const f32[:], dout: const f32[:]) {
+//   复用 tanh 的值，用 1 - tanh²(u) 计算导数，避免对大输入计算 cosh。
+checkfree fn gelu_backward(dinp: f32[:], inp: const f32[:], dout: const f32[:]) {
+    assert(dinp.len >= inp.len);
+    assert(dout.len >= inp.len);
     for i in inp.len {
         let x = inp[i] as f64;
         let cube = GELU_COEFF * x * x * x;
@@ -611,13 +606,17 @@ fn gelu_backward(dinp: f32[:], inp: const f32[:], dout: const f32[:]) {
     }
 }
 
-// [算子 6] 残差连接前向：out = a + b，为深层网络建立直通“梯度高速公路”
-fn residual_forward(out: f32[:], a: const f32[:], b: const f32[:]) {
+// [算子 6] 残差连接将子层输出逐元素加回输入。
+checkfree fn residual_forward(out: f32[:], a: const f32[:], b: const f32[:]) {
+    assert(a.len >= out.len);
+    assert(b.len >= out.len);
     for i in out.len { out[i] = a[i] + b[i]; }
 }
 
 // [算子 6 反传] 加法的梯度原样分流到两条支路（用 `+=` 累加，不破坏另一支路梯度）
-fn residual_backward(da: f32[:], db: f32[:], dout: const f32[:]) {
+checkfree fn residual_backward(da: f32[:], db: f32[:], dout: const f32[:]) {
+    assert(da.len >= dout.len);
+    assert(db.len >= dout.len);
     for i in dout.len {
         let d = dout[i];
         da[i] += d;
@@ -648,10 +647,10 @@ fn softmax_forward(probs: f32[:], logits: const f32[:], bt: i64, v: i64) {
 // 当 `targets[row] < 0`（如 prompt 掩码）时跳过该位置，不计入 loss 与分母。
 fn crossentropy_forward(
     losses: f32[:], probs: const f32[:], targets: const i32[:],
-    bt: i64, v: i64
+    bt:     i64, v: i64,
 ) -> f64, i64 {
     var total_loss: f64 = 0.0;
-    var valid: i64 = 0;
+    var valid:      i64 = 0;
     for row in bt {
         let ix = targets[row] as i64;
         if ix < 0 || ix >= v {
@@ -670,11 +669,11 @@ fn crossentropy_forward(
 }
 
 // [算子 8 反传] Softmax + Cross-Entropy 融合求导：
-//   数学上两者合并后极其简洁：dlogits[i] = (probs[i] - 1_{i == target}) * (1 / valid_count)
+//   dlogits[i] = (probs[i] - 1_{i == target}) / valid_count
 //   正确类别的 logit 被往上推（probs - 1 < 0），错误类别被往下压（probs > 0）。
 fn crossentropy_softmax_backward(
     dlogits: f32[:], probs: const f32[:], targets: const i32[:],
-    bt: i64, v: i64, dloss: f32
+    bt:      i64, v: i64, dloss: f32,
 ) {
     for row in bt {
         let ix = targets[row] as i64;
@@ -687,19 +686,17 @@ fn crossentropy_softmax_backward(
     }
 }
 
-// ============================================================================
 // 4. 完整 GPT-2 前向与反向计算图串联
-// ============================================================================
 
 // 执行整网前向传播：
 //   inputs[b * t] -> Encoder -> L × (LN1 -> QKV -> Attn -> Proj -> +Res -> LN2 -> MLP/GELU -> +Res)
 //                 -> Final LN -> Weight-Tied LM Head -> Softmax -> Cross-Entropy Loss
 // 若传入空 `targets`（如推理采样阶段），则只算到 probs，返回 -1.0。
 fn model_forward(
-    model: Model&,
-    inputs: const i32[:],
+    model:   Model&,
+    inputs:  const i32[:],
     targets: const i32[:],
-    b: i64, t: i64
+    b:       i64, t: i64,
 ) -> f64 {
     let v = model.cfg.vocab_size;
     let c = model.cfg.channels;
@@ -719,7 +716,7 @@ fn model_forward(
         inputs,
         model.params[po.wte..po.wte + v * c],
         model.params[po.wpe..po.wpe + model.cfg.max_t * c],
-        b, t, c
+        b, t, c,
     );
 
     // 2) 依次流经 L 层 Pre-LN Transformer Block
@@ -751,33 +748,33 @@ fn model_forward(
             model.acts[resid_off..resid_off + bt * c],
             model.params[po.ln1w + l * c..po.ln1w + (l + 1) * c],
             model.params[po.ln1b + l * c..po.ln1b + (l + 1) * c],
-            bt, c
+            bt, c,
         );
         matmul_forward(
             model.acts[qkv_off..qkv_off + bt * 3 * c],
             model.acts[ln1_off..ln1_off + bt * c],
             model.params[po.qkvw + l * 3 * c * c..po.qkvw + (l + 1) * 3 * c * c],
             model.params[po.qkvb + l * 3 * c..po.qkvb + (l + 1) * 3 * c],
-            bt, c, 3 * c
+            bt, c, 3 * c,
         );
         attention_forward(
             model.acts[atty_off..atty_off + bt * c],
             model.acts[preatt_off..preatt_off + b * nh * t * t],
             model.acts[att_off..att_off + b * nh * t * t],
             model.acts[qkv_off..qkv_off + bt * 3 * c],
-            b, t, c, nh
+            b, t, c, nh,
         );
         matmul_forward(
             model.acts[attproj_off..attproj_off + bt * c],
             model.acts[atty_off..atty_off + bt * c],
             model.params[po.attprojw + l * c * c..po.attprojw + (l + 1) * c * c],
             model.params[po.attprojb + l * c..po.attprojb + (l + 1) * c],
-            bt, c, c
+            bt, c, c,
         );
         residual_forward(
             model.acts[res2_off..res2_off + bt * c],
             model.acts[resid_off..resid_off + bt * c],
-            model.acts[attproj_off..attproj_off + bt * c]
+            model.acts[attproj_off..attproj_off + bt * c],
         );
 
         // 前馈 MLP 子层：LN2 -> 升维 4C -> GELU -> 降维 C -> 残差汇合
@@ -788,30 +785,30 @@ fn model_forward(
             model.acts[res2_off..res2_off + bt * c],
             model.params[po.ln2w + l * c..po.ln2w + (l + 1) * c],
             model.params[po.ln2b + l * c..po.ln2b + (l + 1) * c],
-            bt, c
+            bt, c,
         );
         matmul_forward(
             model.acts[fch_off..fch_off + bt * 4 * c],
             model.acts[ln2_off..ln2_off + bt * c],
             model.params[po.fcw + l * 4 * c * c..po.fcw + (l + 1) * 4 * c * c],
             model.params[po.fcb + l * 4 * c..po.fcb + (l + 1) * 4 * c],
-            bt, c, 4 * c
+            bt, c, 4 * c,
         );
         gelu_forward(
             model.acts[gelu_off..gelu_off + bt * 4 * c],
-            model.acts[fch_off..fch_off + bt * 4 * c]
+            model.acts[fch_off..fch_off + bt * 4 * c],
         );
         matmul_forward(
             model.acts[fcproj_off..fcproj_off + bt * c],
             model.acts[gelu_off..gelu_off + bt * 4 * c],
             model.params[po.fcprojw + l * c * 4 * c..po.fcprojw + (l + 1) * c * 4 * c],
             model.params[po.fcprojb + l * c..po.fcprojb + (l + 1) * c],
-            bt, 4 * c, c
+            bt, 4 * c, c,
         );
         residual_forward(
             model.acts[res3_off..res3_off + bt * c],
             model.acts[res2_off..res2_off + bt * c],
-            model.acts[fcproj_off..fcproj_off + bt * c]
+            model.acts[fcproj_off..fcproj_off + bt * c],
         );
     }
 
@@ -824,19 +821,19 @@ fn model_forward(
         model.acts[last_res_off..last_res_off + bt * c],
         model.params[po.lnfw..po.lnfw + c],
         model.params[po.lnfb..po.lnfb + c],
-        bt, c
+        bt, c,
     );
     matmul_forward(
         model.acts[ao.logits..ao.logits + bt * v],
         model.acts[ao.lnf..ao.lnf + bt * c],
         model.params[po.wte..po.wte + v * c],
         empty_bias[..],
-        bt, c, v
+        bt, c, v,
     );
     softmax_forward(
         model.acts[ao.probs..ao.probs + bt * v],
         model.acts[ao.logits..ao.logits + bt * v],
-        bt, v
+        bt, v,
     );
 
     // 4) 若提供了监督标签，计算平均交叉熵损失
@@ -844,7 +841,7 @@ fn model_forward(
         let loss, _ = crossentropy_forward(
             model.acts[ao.losses..ao.losses + bt],
             model.acts[ao.probs..ao.probs + bt * v],
-            targets, bt, v
+            targets, bt, v,
         );
         model.mean_loss = loss;
     } else {
@@ -857,10 +854,10 @@ fn model_forward(
 //   每次调用前会清零 `grads_acts`，但不会清零 `model.grads`，以便支持多 micro-batch 梯度累积。
 //   调用方应在每步开始前显式调用 `model_zero_grad(model)`。
 fn model_backward(
-    model: Model&,
-    inputs: const i32[:],
+    model:   Model&,
+    inputs:  const i32[:],
     targets: const i32[:],
-    b: i64, t: i64
+    b:       i64, t: i64,
 ) {
     let v = model.cfg.vocab_size;
     let c = model.cfg.channels;
@@ -876,17 +873,17 @@ fn model_backward(
         let ix = targets[i] as i64;
         if ix >= 0 && ix < v { valid += 1; }
     }
-    if valid == 0 { return; }
 
-    // 清零激活梯度缓存，确保后续全部 `+=` 累加从干净的 0 开始
+    // 清零激活梯度缓存。即使本批次全部被掩码，也不留下旧的激活梯度。
     zero_f32(model.grads_acts[..]);
+    if valid == 0 { return; }
 
     // 1) Cross-Entropy + Softmax 联合反传 -> 得到 dlogits
     let dloss = (1.0 / valid) as f32;
     crossentropy_softmax_backward(
         model.grads_acts[ao.logits..ao.logits + bt * v],
         model.acts[ao.probs..ao.probs + bt * v],
-        targets, bt, v, dloss
+        targets, bt, v, dloss,
     );
 
     // 2) LM Head 反传：权重共享，梯度先累加到 `grads[po.wte..]`（末尾 encoder_backward 会再累加一次）
@@ -898,7 +895,7 @@ fn model_backward(
         model.grads_acts[ao.logits..ao.logits + bt * v],
         model.acts[ao.lnf..ao.lnf + bt * c],
         model.params[po.wte..po.wte + v * c],
-        bt, c, v
+        bt, c, v,
     );
 
     // 3) 最终 LayerNorm 反传
@@ -912,7 +909,7 @@ fn model_backward(
         model.params[po.lnfw..po.lnfw + c],
         model.acts[ao.lnf_mean..ao.lnf_mean + bt],
         model.acts[ao.lnf_rstd..ao.lnf_rstd + bt],
-        bt, c
+        bt, c,
     );
 
     // 4) 从顶层 l = L-1 倒序回传至第 0 层
@@ -940,7 +937,7 @@ fn model_backward(
         residual_backward(
             model.grads_acts[res2_off..res2_off + bt * c],
             model.grads_acts[fcproj_off..fcproj_off + bt * c],
-            model.grads_acts[res3_off..res3_off + bt * c]
+            model.grads_acts[res3_off..res3_off + bt * c],
         );
         matmul_backward(
             model.grads_acts[gelu_off..gelu_off + bt * 4 * c],
@@ -949,12 +946,12 @@ fn model_backward(
             model.grads_acts[fcproj_off..fcproj_off + bt * c],
             model.acts[gelu_off..gelu_off + bt * 4 * c],
             model.params[po.fcprojw + l * c * 4 * c..po.fcprojw + (l + 1) * c * 4 * c],
-            bt, 4 * c, c
+            bt, 4 * c, c,
         );
         gelu_backward(
             model.grads_acts[fch_off..fch_off + bt * 4 * c],
             model.acts[fch_off..fch_off + bt * 4 * c],
-            model.grads_acts[gelu_off..gelu_off + bt * 4 * c]
+            model.grads_acts[gelu_off..gelu_off + bt * 4 * c],
         );
         matmul_backward(
             model.grads_acts[ln2_off..ln2_off + bt * c],
@@ -963,7 +960,7 @@ fn model_backward(
             model.grads_acts[fch_off..fch_off + bt * 4 * c],
             model.acts[ln2_off..ln2_off + bt * c],
             model.params[po.fcw + l * 4 * c * c..po.fcw + (l + 1) * 4 * c * c],
-            bt, c, 4 * c
+            bt, c, 4 * c,
         );
         layernorm_backward(
             model.grads_acts[res2_off..res2_off + bt * c],
@@ -974,14 +971,14 @@ fn model_backward(
             model.params[po.ln2w + l * c..po.ln2w + (l + 1) * c],
             model.acts[ln2_m_off..ln2_m_off + bt],
             model.acts[ln2_r_off..ln2_r_off + bt],
-            bt, c
+            bt, c,
         );
 
         // 逆注意力子层：+Res -> attproj -> Attention -> QKV -> LN1
         residual_backward(
             model.grads_acts[resid_off..resid_off + bt * c],
             model.grads_acts[attproj_off..attproj_off + bt * c],
-            model.grads_acts[res2_off..res2_off + bt * c]
+            model.grads_acts[res2_off..res2_off + bt * c],
         );
         matmul_backward(
             model.grads_acts[atty_off..atty_off + bt * c],
@@ -990,7 +987,7 @@ fn model_backward(
             model.grads_acts[attproj_off..attproj_off + bt * c],
             model.acts[atty_off..atty_off + bt * c],
             model.params[po.attprojw + l * c * c..po.attprojw + (l + 1) * c * c],
-            bt, c, c
+            bt, c, c,
         );
         attention_backward(
             model.grads_acts[qkv_off..qkv_off + bt * 3 * c],
@@ -999,7 +996,7 @@ fn model_backward(
             model.grads_acts[atty_off..atty_off + bt * c],
             model.acts[qkv_off..qkv_off + bt * 3 * c],
             model.acts[att_off..att_off + b * nh * t * t],
-            b, t, c, nh
+            b, t, c, nh,
         );
         matmul_backward(
             model.grads_acts[ln1_off..ln1_off + bt * c],
@@ -1008,7 +1005,7 @@ fn model_backward(
             model.grads_acts[qkv_off..qkv_off + bt * 3 * c],
             model.acts[ln1_off..ln1_off + bt * c],
             model.params[po.qkvw + l * 3 * c * c..po.qkvw + (l + 1) * 3 * c * c],
-            bt, c, 3 * c
+            bt, c, 3 * c,
         );
         layernorm_backward(
             model.grads_acts[resid_off..resid_off + bt * c],
@@ -1019,7 +1016,7 @@ fn model_backward(
             model.params[po.ln1w + l * c..po.ln1w + (l + 1) * c],
             model.acts[ln1_m_off..ln1_m_off + bt],
             model.acts[ln1_r_off..ln1_r_off + bt],
-            bt, c
+            bt, c,
         );
         l -= 1;
     }
@@ -1029,15 +1026,13 @@ fn model_backward(
         model.grads[po.wte..po.wte + v * c],
         model.grads[po.wpe..po.wpe + model.cfg.max_t * c],
         model.grads_acts[ao.encoded..ao.encoded + bt * c],
-        inputs, b, t, c
+        inputs, b, t, c,
     );
 }
 
-// ============================================================================
 // 5. 优化器（AdamW）、梯度裁剪、学习率调度、采样生成与 Checkpoint
-// ============================================================================
 
-// 按常数缩放全部参数梯度（用于多 micro-batch 梯度累积后除以累计步数）
+// 若各个微批次的有效标签数相等，可在累加后除以微批次数。
 fn scale_grads(model: Model&, factor: f32) {
     for i in model.grads.len { model.grads[i] *= factor; }
 }
@@ -1051,8 +1046,7 @@ fn model_clip_grad_norm(model: Model&, max_norm: f64) -> f64 {
     }
     let norm = sqrt(sum_sq);
     if max_norm > 0.0 && norm > max_norm {
-        let scale = (max_norm / norm) as f32;
-        for i in model.grads.len { model.grads[i] *= scale; }
+        scale_grads(model, (max_norm / norm) as f32);
     }
     return norm;
 }
@@ -1075,8 +1069,8 @@ fn should_decay(po: const ParamOffsets&, idx: i64) -> bool {
 //   p <- p - lr * (m_hat / (sqrt(v_hat) + eps) + wd * p)
 fn model_update_adamw(
     model: Model&,
-    lr: f64, beta1: f64, beta2: f64, eps: f64, weight_decay: f64,
-    step: i64
+    lr:    f64, beta1: f64, beta2: f64, eps: f64, weight_decay: f64,
+    step:  i64,
 ) {
     let bc1 = 1.0 - pow(beta1, step);
     let bc2 = 1.0 - pow(beta2, step);
@@ -1195,8 +1189,16 @@ fn model_load(model: Model&, path: const u8[:]) -> bool {
         num_heads:  num_heads,
         channels:   channels,
     };
+    // 先核对布局和有效载荷，再重置调用方已有的模型。每个权重占 4 字节。
+    if !config_valid(cfg) { return false; }
+    let payload_size = raw.len - r.pos;
+    if n_params <= 0 || payload_size % 4 != 0 || payload_size / 4 != n_params { return false; }
+    // 先按通道数折算成行数，避免把损坏的维度直接相乘。
+    let rows = n_params / channels;
+    if vocab_size > rows || max_t > rows || num_layers > rows / channels / 12 { return false; }
+    let layout = compute_param_offsets(cfg);
+    if n_params != layout.total { return false; }
     if !model_init(model, cfg, 1) { return false; }
-    if n_params != model.params.len { return false; }
 
     for i in n_params {
         let val, ok = binary::read_f32le(r);

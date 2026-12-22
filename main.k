@@ -15,10 +15,10 @@ import llm;
 
 // 紧凑数字词表（14 个 token）：'0'..'9' -> 0..9, 'S' -> 10, 'R' -> 11, '=' -> 12, '\n' -> 13
 const DIGIT_VOCAB: i64 = 14;
-const TOK_SORT: i32 = 10;
-const TOK_REV:  i32 = 11;
-const TOK_EQ:   i32 = 12;
-const TOK_EOS:  i32 = 13;
+const TOK_SORT:    i32 = 10;
+const TOK_REV:     i32 = 11;
+const TOK_EQ:      i32 = 12;
+const TOK_EOS:     i32 = 13;
 
 fn digit_tok_char(tok: i32) -> u8 {
     if tok >= 0 && tok <= 9 { return ('0' + tok) as! u8; }
@@ -29,49 +29,41 @@ fn digit_tok_char(tok: i32) -> u8 {
 }
 
 fn fill_digit_example(
-    inp: i32[:], tgt: i32[:],
+    inp:     i32[:], tgt: i32[:],
     row_off: i64, n_digits: i64,
     is_sort: bool,
-    rng: rand::Rng&
+    rng:     rand::Rng&,
 ) {
-    // 序列排布（总长 = 2 * n_digits + 2）：
-    //   input : [OP, d0..d_{n-1}, '=', a0..a_{n-1}]
-    //   target: [-1, -1..-1,      a0,  a1..a_{n-1}, EOS]
-    // 提示词（prompt）位置统一填 -1（ignore_index），让交叉熵损失仅监督答案部分。
-    var digits: i32[>..] = [];
-    var ans: i32[>..] = [];
+    // 一行的前半段是提示词，后半段直接作为答案的工作区。
+    // 例子 R9608=8069 只监督等号之后的四个数字和结束符。
+    let start = row_off + 1;
+    let answer = start + n_digits + 1;
+    inp[row_off] = if is_sort { TOK_SORT } else { TOK_REV };
+    inp[answer - 1] = TOK_EQ;
+
     for i in n_digits {
-        let d = rand::range_i64(rng, 0, 10) as! i32;
-        digits.push(d);
-        ans.push(d);
+        let digit = rand::range_i64(rng, 0, 10) as! i32;
+        inp[start + i] = digit;
+        let pos = if is_sort { i } else { n_digits - 1 - i };
+        inp[answer + pos] = digit;
     }
     if is_sort {
-        // Insertion sort ascending
+        // 原地插入排序，保留提示词中的原始顺序。
         for i in 1..n_digits {
-            var j = i;
-            while j > 0 && ans[j - 1] > ans[j] {
-                let tmp = ans[j - 1];
-                ans[j - 1] = ans[j];
-                ans[j] = tmp;
+            let digit = inp[answer + i];
+            var j = answer + i;
+            while j > answer && inp[j - 1] > digit {
+                inp[j] = inp[j - 1];
                 j -= 1;
             }
+            inp[j] = digit;
         }
-    } else {
-        // Reverse order
-        for i in n_digits { ans[i] = digits[n_digits - 1 - i]; }
     }
 
-    let t_len = 2 * n_digits + 2;
-    for i in t_len { tgt[row_off + i] = -1; }
-
-    inp[row_off] = if is_sort { TOK_SORT } else { TOK_REV };
-    for i in n_digits { inp[row_off + 1 + i] = digits[i]; }
-    inp[row_off + 1 + n_digits] = TOK_EQ;
-    for i in n_digits { inp[row_off + 2 + n_digits + i] = ans[i]; }
-
-    // Shifted targets over the answer + EOS
-    for i in n_digits { tgt[row_off + 1 + n_digits + i] = ans[i]; }
-    tgt[row_off + 2 * n_digits + 1] = TOK_EOS;
+    // 标签左移一位，等号所在的位置预测第一个答案。
+    for i in row_off..(answer - 1) { tgt[i] = -1; }
+    for i in n_digits { tgt[answer - 1 + i] = inp[answer + i]; }
+    tgt[answer + n_digits - 1] = TOK_EOS;
 }
 
 fn format_step_log(step: i64, loss: f64, gnorm: f64, lr: f64, tok_per_s: f64, out: u8[>..]&) {
@@ -85,11 +77,62 @@ fn format_step_log(step: i64, loss: f64, gnorm: f64, lr: f64, tok_per_s: f64, ou
     let _ = fmt::format("step {} | loss {} | gnorm {} | lr {} | {} tok/s", a, out);
 }
 
+struct TrainingSchedule {
+    steps:     i64,
+    max_lr:    f64,
+    warmup:    i64,
+    log_every: i64,
+    last_time: i64,
+    last_step: i64,
+}
+
+// 两个任务共用同一个训练步。输入和日志缓冲区由调用方持有并反复使用。
+fn train_step(
+    model:    llm::Model&,
+    inputs:   const i32[:], targets: const i32[:],
+    batch:    i64, step: i64,
+    schedule: TrainingSchedule&,
+    log_buf:  u8[>..]&,
+) {
+    let seq_len = model.cfg.max_t;
+    llm::model_zero_grad(model);
+    let loss = llm::model_forward(model, inputs, targets, batch, seq_len);
+    llm::model_backward(model, inputs, targets, batch, seq_len);
+    let gnorm = llm::model_clip_grad_norm(model, 1.0);
+    let peak = schedule.max_lr;
+    let lr = llm::cosine_lr(step, schedule.warmup, schedule.steps, peak, peak * 0.1);
+    llm::model_update_adamw(model, lr, 0.9, 0.999, 1e-8, 0.01, step);
+
+    // 按两次输出之间实际处理的 token 数计算吞吐量。间隔为 0 时只打印首尾。
+    let interval = schedule.log_every;
+    if step != 1 && step != schedule.steps && (interval <= 0 || step % interval != 0) {
+        return;
+    }
+    let now = time::monotonic_ns();
+    let elapsed = (now - schedule.last_time) as f64 / 1e9;
+    let tokens = (step - schedule.last_step) * inputs.len;
+    let tok_per_s = if elapsed > 1e-6 { tokens / elapsed } else { 0.0 };
+    format_step_log(step, loss, gnorm, lr, tok_per_s, log_buf);
+    print(log_buf[..]);
+    schedule.last_time = now;
+    schedule.last_step = step;
+}
+
+fn save_checkpoint(model: const llm::Model&, path: const u8[:]) -> i32 {
+    if path.len == 0 { return 0; }
+    if !llm::model_save(model, path) {
+        write_stderr(str("error: failed to save checkpoint: ", path, "\n"));
+        return 1;
+    }
+    print(str("saved checkpoint: ", path));
+    return 0;
+}
+
 fn run_demo_digits(
-    layers: i64, heads: i64, channels: i64,
-    n_digits: i64, batch_size: i64, steps: i64,
-    max_lr: f64, seed: u64, log_every: i64,
-    save_path: const u8[:]
+    layers:    i64, heads: i64, channels: i64,
+    n_digits:  i64, batch_size: i64, steps: i64,
+    max_lr:    f64, seed: u64, log_every: i64,
+    save_path: const u8[:],
 ) -> i32 {
     let seq_len = 2 * n_digits + 2;
     let cfg = llm::Config {
@@ -108,7 +151,7 @@ fn run_demo_digits(
     print(str(
         "llm.k demo-digits | params=", model.po.total,
         " L=", layers, " H=", heads, " C=", channels,
-        " digits=", n_digits, " B=", batch_size, " steps=", steps
+        " digits=", n_digits, " B=", batch_size, " steps=", steps,
     ));
 
     var rng = rand::from_seed(seed + 100);
@@ -117,38 +160,25 @@ fn run_demo_digits(
     inp.resize(batch_size * seq_len, 0);
     tgt.resize(batch_size * seq_len, -1);
 
-    let warmup = max(10, steps / 10);
     var log_buf: u8[>..] = [];
     let t0 = time::monotonic_ns();
-    var step_t0 = t0;
+    var schedule = TrainingSchedule {
+        steps:     steps, max_lr: max_lr, warmup: max(10, steps / 10),
+        log_every: log_every, last_time: t0, last_step: 0,
+    };
 
     for step in 1..(steps + 1) {
         for bi in batch_size {
             let is_sort = (bi % 2) == 0;
             fill_digit_example(inp[..], tgt[..], bi * seq_len, n_digits, is_sort, rng);
         }
-        llm::model_zero_grad(model);
-        let loss = llm::model_forward(model, inp[..], tgt[..], batch_size, seq_len);
-        llm::model_backward(model, inp[..], tgt[..], batch_size, seq_len);
-        let gnorm = llm::model_clip_grad_norm(model, 1.0);
-        let lr = llm::cosine_lr(step, warmup, steps, max_lr, max_lr * 0.1);
-        llm::model_update_adamw(model, lr, 0.9, 0.999, 1e-8, 0.01, step);
-
-        if step == 1 || step == steps || (log_every > 0 && (step % log_every) == 0) {
-            let now = time::monotonic_ns();
-            let dt = (now - step_t0) as f64 / 1e9;
-            let n_steps = if step == 1 { 1 } else if step == steps && (step % log_every) != 0 { step % log_every } else { log_every };
-            let tok_s = if dt > 1e-6 { (n_steps * batch_size * seq_len) / dt } else { 0.0 };
-            format_step_log(step, loss, gnorm, lr, tok_s, log_buf);
-            print(log_buf[..]);
-            step_t0 = now;
-        }
+        train_step(model, inp[..], tgt[..], batch_size, step, schedule, log_buf);
     }
 
     // 在 40 道未见随机题上执行贪婪解码，统计严格完全匹配（exact match）准确率
     var eval_rng = rand::from_seed(seed + 99999);
     let n_eval: i64 = 40;
-    var exact: i64 = 0;
+    var exact:   i64      = 0;
     var one_inp: i32[>..] = [];
     var one_tgt: i32[>..] = [];
     one_inp.resize(seq_len, 0);
@@ -194,15 +224,7 @@ fn run_demo_digits(
     let _ = fmt::format("exact match: {}/{} ({}%) | total {}s", sum_args, log_buf);
     print(log_buf[..]);
 
-    if save_path.len > 0 {
-        if llm::model_save(model, save_path) {
-            print(str("saved checkpoint: ", save_path));
-        } else {
-            write_stderr(str("error: failed to save checkpoint: ", save_path, "\n"));
-            return 1;
-        }
-    }
-    return 0;
+    return save_checkpoint(model, save_path);
 }
 
 fn builtin_corpus(out: u8[>..]&) {
@@ -240,10 +262,10 @@ fn sample_text(model: llm::Model&, prompt_bytes: const u8[:], n_tokens: i64, tem
 
 fn run_train_text(
     text_path: const u8[:], save_path: const u8[:],
-    layers: i64, heads: i64, channels: i64,
-    seq_len: i64, batch_size: i64, steps: i64,
-    max_lr: f64, temp: f64, sample_tokens: i64,
-    seed: u64, log_every: i64
+    layers:    i64, heads: i64, channels: i64,
+    seq_len:   i64, batch_size: i64, steps: i64,
+    max_lr:    f64, temp: f64, sample_tokens: i64,
+    seed:      u64, log_every: i64,
 ) -> i32 {
     var corpus: u8[>..] = [];
     if text_path.len > 0 {
@@ -255,7 +277,7 @@ fn run_train_text(
         builtin_corpus(corpus);
     }
 
-    if corpus.len <= seq_len + 1 {
+    if corpus.len < seq_len + 1 {
         write_stderr("error: corpus is shorter than seq_len + 1\n");
         return 1;
     }
@@ -276,7 +298,7 @@ fn run_train_text(
     print(str(
         "llm.k train | corpus=", corpus.len, " bytes | params=", model.po.total,
         " L=", layers, " H=", heads, " C=", channels,
-        " B=", batch_size, " T=", seq_len, " steps=", steps
+        " B=", batch_size, " T=", seq_len, " steps=", steps,
     ));
 
     var rng = rand::from_seed(seed + 100);
@@ -285,37 +307,25 @@ fn run_train_text(
     inp.resize(batch_size * seq_len, 0);
     tgt.resize(batch_size * seq_len, 0);
 
-    let max_start = corpus.len - seq_len - 1;
-    let warmup = max(10, steps / 10);
+    // 保留原版的采样区间，确保相同种子可以复现实验。只有一个窗口时取起点 0。
+    let start_limit = max(1, corpus.len - seq_len - 1);
     var log_buf: u8[>..] = [];
     let t0 = time::monotonic_ns();
-    var step_t0 = t0;
+    var schedule = TrainingSchedule {
+        steps:     steps, max_lr: max_lr, warmup: max(10, steps / 10),
+        log_every: log_every, last_time: t0, last_step: 0,
+    };
 
     for step in 1..(steps + 1) {
         for bi in batch_size {
-            let start = rand::range_i64(rng, 0, max_start);
+            let start = rand::range_i64(rng, 0, start_limit);
             let row = bi * seq_len;
             for ti in seq_len {
                 inp[row + ti] = corpus[start + ti];
                 tgt[row + ti] = corpus[start + ti + 1];
             }
         }
-        llm::model_zero_grad(model);
-        let loss = llm::model_forward(model, inp[..], tgt[..], batch_size, seq_len);
-        llm::model_backward(model, inp[..], tgt[..], batch_size, seq_len);
-        let gnorm = llm::model_clip_grad_norm(model, 1.0);
-        let lr = llm::cosine_lr(step, warmup, steps, max_lr, max_lr * 0.1);
-        llm::model_update_adamw(model, lr, 0.9, 0.999, 1e-8, 0.01, step);
-
-        if step == 1 || step == steps || (log_every > 0 && (step % log_every) == 0) {
-            let now = time::monotonic_ns();
-            let dt = (now - step_t0) as f64 / 1e9;
-            let n_steps = if step == 1 { 1 } else if step == steps && (step % log_every) != 0 { step % log_every } else { log_every };
-            let tok_s = if dt > 1e-6 { (n_steps * batch_size * seq_len) / dt } else { 0.0 };
-            format_step_log(step, loss, gnorm, lr, tok_s, log_buf);
-            print(log_buf[..]);
-            step_t0 = now;
-        }
+        train_step(model, inp[..], tgt[..], batch_size, step, schedule, log_buf);
     }
 
     let prompt_len = min(16, corpus.len);
@@ -332,15 +342,7 @@ fn run_train_text(
     let _ = fmt::format("done in {}s", a, log_buf);
     print(log_buf[..]);
 
-    if save_path.len > 0 {
-        if llm::model_save(model, save_path) {
-            print(str("saved checkpoint: ", save_path));
-        } else {
-            write_stderr(str("error: failed to save checkpoint: ", save_path, "\n"));
-            return 1;
-        }
-    }
-    return 0;
+    return save_checkpoint(model, save_path);
 }
 
 fn run_sample(ckpt_path: const u8[:], prompt: const u8[:], tokens: i64, temp: f64, seed: u64) -> i32 {
@@ -351,6 +353,10 @@ fn run_sample(ckpt_path: const u8[:], prompt: const u8[:], tokens: i64, temp: f6
     var model = llm::Model { .. };
     if !llm::model_load(model, ckpt_path) {
         write_stderr(str("error: failed to load checkpoint: ", ckpt_path, "\n"));
+        return 1;
+    }
+    if model.cfg.vocab_size != 256 {
+        write_stderr("error: sample requires a byte-level checkpoint from train\n");
         return 1;
     }
     var rng = rand::from_seed(seed);
@@ -369,7 +375,7 @@ fn parse_float(s: const u8[:]) -> f64, bool {
     else if s[pos] == '-' { neg = true; pos += 1; }
     if pos >= s.len { return 0.0, false; }
 
-    var val: f64 = 0.0;
+    var val:        f64 = 0.0;
     var frac_scale: f64 = 1.0;
     var seen_dot = false;
     var digits: i64 = 0;
@@ -399,7 +405,7 @@ fn parse_float(s: const u8[:]) -> f64, bool {
         if pos < s.len && s[pos] == '+' { pos += 1; }
         else if pos < s.len && s[pos] == '-' { exp_neg = true; pos += 1; }
         var e_digits: i64 = 0;
-        var e_val: i64 = 0;
+        var e_val:    i64 = 0;
         while pos < s.len && s[pos] >= '0' && s[pos] <= '9' {
             if e_val < 1000 { e_val = e_val * 10 + (s[pos] - '0'); }
             e_digits += 1;
@@ -451,12 +457,12 @@ fn run_cli() -> i32 {
 
     let mode = if cli::pos_count(parsed) > 0 { cli::pos_at(parsed, 0) } else { "demo-digits" };
     let lr, lr_ok = parse_float(cli::get_str(parsed, f_lr));
-    if !lr_ok || lr <= 0.0 {
+    if !lr_ok || !is_finite(lr) || lr <= 0.0 {
         write_stderr("error: invalid --lr value\n");
         return 1;
     }
     let temp, temp_ok = parse_float(cli::get_str(parsed, f_temp));
-    if !temp_ok {
+    if !temp_ok || !is_finite(temp) {
         write_stderr("error: invalid --temp value\n");
         return 1;
     }
@@ -472,23 +478,31 @@ fn run_cli() -> i32 {
     let seed = cli::get_i64(parsed, f_seed) as! u64;
     let log_every = cli::get_i64(parsed, f_log);
 
+    if (mode == "demo-digits" || mode == "train") && (batch <= 0 || steps <= 0) {
+        write_stderr("error: --batch and --steps must be positive\n");
+        return 1;
+    }
+    if (mode == "demo-digits" && digits <= 0) || (mode == "train" && seq <= 0) {
+        write_stderr("error: --digits and --seq must be positive\n");
+        return 1;
+    }
     if mode == "demo-digits" {
         return run_demo_digits(
             layers, heads, channels, digits, batch, steps,
-            lr, seed, log_every, cli::get_str(parsed, f_save)
+            lr, seed, log_every, cli::get_str(parsed, f_save),
         );
     }
     if mode == "train" {
         return run_train_text(
             cli::get_str(parsed, f_text), cli::get_str(parsed, f_save),
             layers, heads, channels, seq, batch, steps,
-            lr, temp, tokens, seed, log_every
+            lr, temp, tokens, seed, log_every,
         );
     }
     if mode == "sample" {
         return run_sample(
             cli::get_str(parsed, f_ckpt), cli::get_str(parsed, f_prompt),
-            tokens, temp, seed
+            tokens, temp, seed,
         );
     }
     write_stderr(str("error: unknown mode '", mode, "' (expected demo-digits, train, or sample)\n"));
