@@ -1,0 +1,19 @@
+package {
+    name = "llmk"
+    version = "0.1.0"
+    license = "Apache-2.0"
+}
+
+dependencies {}
+dev_dependencies {}
+
+build {
+    entry = "main.k"
+    output = "build"
+}
+
+test {
+    directory = "."
+}
+
+toolchain { version = ">=0.8.3" }
