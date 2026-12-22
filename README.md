@@ -53,6 +53,27 @@ R9608=8069  (want 8069) OK
 
 在 Kaggle Notebook 中运行时，开启网络，复制[运行示例](https://kense-labs.github.io/llm/#kaggle)中的 **Kaggle Notebook** 命令到一个单元格。
 
+### 本机文本补全
+
+先用上面的 `train` 生成字节模型检查点。运行以下命令即可把模型接到同机 KStack 的文本补全试验场。
+
+```sh
+k build serve.k --offline --locked -O2 -o build/serve
+./build/serve --ckpt build/demo.bin --model llmk --port 8081
+```
+
+在另一个终端调用模型。
+
+```sh
+curl -N http://127.0.0.1:8081/v1/completions -H 'Content-Type: application/json' -d '{"model":"llmk","prompt":"To be","max_tokens":32,"stream":true}'
+```
+
+服务仅监听本机回环地址，串行处理请求，适用于单机开发。它没有鉴权，请勿将端口发布到外网。KStack 的上游地址使用 `http://127.0.0.1:8081`，服务名与 `--model` 一致，健康检查路径为 `/health`。保留出站限制，仅在隔离环境按需允许回环主机。
+
+每个词元为一个字节。提示词长度为 1 至检查点的上下文长度，`max_tokens` 范围为 1 至 256。默认温度为 0，正温度使用固定种子 42。省略 `stream` 时返回 JSON。流式请求使用 SSE，末尾给出用量和 `[DONE]`。输出中的无效 UTF-8 字节会替换为 U+FFFD。
+
+构建 `build/llmk` 和 `build/serve` 后，运行 `python3 verify_completion.py`。测试重新训练字节模型，比较命令行、普通请求和流式请求的生成结果，检查无效参数、未知模型与端口释放。
+
 ## 阅读源码
 
 - [llm.k](llm.k) 包含 16 组权重的布局、各算子的前向与反向传播、优化器、采样和检查点读写。

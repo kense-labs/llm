@@ -45,11 +45,14 @@ jobs:
           k format --check .
           k check main.k
           k check lab.k
+          k check serve.k --offline --locked
           k claims main.k
           k claims lab.k
           k test -v
           mkdir -p build
-          k build -O3 -o build/llmk main.k
+          k build -O3 --offline --locked -o build/llmk main.k
+          k build -O2 --offline --locked -o build/serve serve.k
+          python3 verify_completion.py
           k build -O3 -o build/lab-native lab.k
           ./build/llmk demo-digits --steps 2 --batch 2 --log-every 0
           ./build/llmk train --steps 2 --batch 1 --seq 8 --tokens 0 --save build/test.bin
