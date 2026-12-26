@@ -939,3 +939,8 @@ footer.k-company-footer span { margin-right: 0; flex-basis: auto; }
   .topbar[data-kense-topbar] .company-nav-trigger,
   .topbar[data-kense-topbar] .company-nav > .company-nav-link { padding: 0 7px; font-size: 0.76rem; }
 }
+/* Defer off-screen layout for faster First Contentful Paint */
+#math, #explorer, #benchmarks, #kaggle, footer.k-company-footer {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 760px;
+}

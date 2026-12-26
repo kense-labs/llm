@@ -210,6 +210,49 @@ def render_charts() -> str:
     return "".join(charts)
 
 
+
+def minify_css(src: str) -> str:
+    out, i, n, quote, line_start, last_space = [], 0, len(src), "", True, False
+    while i < n:
+        ch = src[i]
+        if quote:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                i += 1
+                out.append(src[i])
+            elif ch == quote:
+                quote = ""
+            line_start = last_space = False
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and src[i + 1] == "*":
+            end = src.find("*/", i + 2)
+            i = (end + 2) if end != -1 else n
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+            out.append(ch)
+            line_start = last_space = False
+            i += 1
+            continue
+        if ch in ("\n", "\r"):
+            if not line_start:
+                out.append("\n")
+                line_start = True
+                last_space = False
+            i += 1
+            continue
+        if ch in (" ", "\t"):
+            if not line_start and not last_space:
+                out.append(" ")
+                last_space = True
+            i += 1
+            continue
+        out.append(ch)
+        line_start = last_space = False
+        i += 1
+    return "".join(out)
+
 def render_html(lines: list[str], steps: list[Step]) -> str:
     lessons = load_lessons(steps, lines)
     mark = (SITE / "mark.svg").read_text(encoding="utf-8").strip()
@@ -237,7 +280,7 @@ def render_html(lines: list[str], steps: list[Step]) -> str:
         "CARDS": "".join(render_card(i+1, step, lessons[i]) for i, step in enumerate(steps)),
         "LAB": render_lab(steps, lessons, lines),
         "CHARTS": render_charts(),
-        "CSS": "\n".join((SITE / name).read_text(encoding="utf-8") for name in ("style.css", "lab.css")),
+        "CSS": minify_css("\n".join((SITE / name).read_text(encoding="utf-8") for name in ("style.css", "lab.css"))),
         "JS": "\n".join((SITE / name).read_text(encoding="utf-8")
                          for name in ("scrollycoding.js", "engine.js", "experiments.js", "lab.js", "site.js")),
     }
